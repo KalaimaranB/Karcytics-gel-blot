@@ -1,11 +1,9 @@
-"""Zoomable, pannable image canvas based on QGraphicsView.
+"""Western-blot image canvas on top of the SDK's ImageView.
 
-This widget provides a high-quality image viewer with:
-    - Mouse wheel zoom (centered on cursor).
-    - Middle-click or Ctrl+click pan.
-    - Overlay support for drawing lane boundaries and band detections.
-    - Draggable lane border lines (enabled only on the lanes step).
-    - Fit-to-view on initial load.
+ImageView supplies image display, wheel zoom (around the cursor, limited),
+middle-click / Ctrl+drag panning and fit-to-view. This adds the blot tools:
+lane and band overlays, draggable lane borders (lanes step only), crop,
+peak picking and Shift+drag band selection.
 """
 
 from __future__ import annotations
@@ -13,15 +11,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
+from karcytics_sdk.plugin import ImageView
 from karcytics_sdk.plugin.theme_fallback import Colors, theme_manager
 from numpy.typing import NDArray
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QImage, QPen, QPixmap, QWheelEvent
+from PySide6.QtGui import QBrush, QColor, QPen
 from PySide6.QtWidgets import (
-    QGraphicsPixmapItem,
     QGraphicsRectItem,
-    QGraphicsScene,
-    QGraphicsView,
     QMenu,
 )
 
@@ -37,11 +33,9 @@ if TYPE_CHECKING:
 # ── Image canvas ──────────────────────────────────────────────────────────────
 
 
-class ImageCanvas(QGraphicsView):
-    """Zoomable, pannable image viewer with overlay support."""
+class ImageCanvas(ImageView):
+    """Zoomable, pannable blot viewer with lane/band overlays and tools."""
 
-    image_loaded = Signal()
-    zoom_changed = Signal(float)
     band_clicked = Signal(object)
     crop_requested = Signal(QRectF)
     lane_border_changed = Signal(int, float)  # border_idx, new_x
@@ -51,18 +45,9 @@ class ImageCanvas(QGraphicsView):
     peak_pick_requested = Signal(float, float, bool)
     canvas_range_selected = Signal(int, float, float, bool)
 
-    _MIN_ZOOM = 0.1
-    _MAX_ZOOM = 20.0
-    _ZOOM_STEP = 1.15
-
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
 
-        self._scene = QGraphicsScene(self)
-        self.setScene(self._scene)
-
-        self._pixmap_item: QGraphicsPixmapItem | None = None
-        self._zoom_factor = 1.0
         self._lane_overlays: list = []
         self._lane_border_items: list[LaneBorderItem] = []
         self._band_overlays: list = []
@@ -83,11 +68,6 @@ class ImageCanvas(QGraphicsView):
         self._crop_start_pos: QPointF | None = None
         self._crop_rect_item: QGraphicsRectItem | None = None
 
-        self.setDragMode(QGraphicsView.DragMode.NoDrag)
-        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
-        self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         theme_manager.apply_style(
             self, "QGraphicsView { border: 1px solid {BORDER}; background-color: {BG_DARKEST}; }"
         )
@@ -95,41 +75,11 @@ class ImageCanvas(QGraphicsView):
     # ── Image ─────────────────────────────────────────────────────────
 
     def set_image(self, image: NDArray[np.float64]) -> None:
+        """Show a new blot (float in [0, 1], grayscale or RGB); clears all overlays."""
         self.clear_overlays()
-        if self._crop_rect_item:
-            self._scene.removeItem(self._crop_rect_item)
-            self._crop_rect_item = None
-        self._scene.clear()
-        self._pixmap_item = None
+        self.clear_crop_preview()
         self._lane_border_items.clear()
-
-        img_uint8 = (np.clip(image, 0, 1) * 255).astype(np.uint8)
-        h, w = img_uint8.shape[:2]
-
-        if img_uint8.ndim == 2:
-            qimage = QImage(
-                img_uint8.tobytes(),
-                w,
-                h,
-                w,
-                QImage.Format.Format_Grayscale8,
-            )
-        else:
-            qimage = QImage(
-                img_uint8.tobytes(),
-                w,
-                h,
-                3 * w,
-                QImage.Format.Format_RGB888,
-            )
-
-        pixmap = QPixmap.fromImage(qimage)
-        self._pixmap_item = self._scene.addPixmap(pixmap)
-        self._scene.setSceneRect(QRectF(pixmap.rect().toRectF()))
-
-        self._zoom_factor = 1.0
-        self.fitInView(self._scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
-        self.image_loaded.emit()
+        self.set_array(image)
 
     # ── Lane overlays ─────────────────────────────────────────────────
 
@@ -151,8 +101,8 @@ class ImageCanvas(QGraphicsView):
         if not lanes:
             return
 
-        img_h = self._pixmap_item.boundingRect().height() if self._pixmap_item else 1000.0
-        img_w = self._pixmap_item.boundingRect().width() if self._pixmap_item else 1000.0
+        img_h = self.image_rect.height() if self.has_image else 1000.0
+        img_w = self.image_rect.width() if self.has_image else 1000.0
 
         colors = Colors.CHART_COLORS
 
@@ -418,9 +368,7 @@ class ImageCanvas(QGraphicsView):
     def show_crop_preview(self, rect: QRectF) -> None:
         """Show a resizable crop preview using ResizableCropItem."""
         self.clear_crop_preview()
-        img_rect = (
-            self._pixmap_item.boundingRect() if self._pixmap_item else QRectF(0, 0, 9999, 9999)
-        )
+        img_rect = self.image_rect if self.has_image else QRectF(0, 0, 9999, 9999)
         self._crop_rect_item = ResizableCropItem(rect, img_rect)
         self._scene.addItem(self._crop_rect_item)
 
@@ -442,17 +390,6 @@ class ImageCanvas(QGraphicsView):
         self.clear_band_overlays()
         self.hide_hover_indicator()
 
-    # ── Fit to view ───────────────────────────────────────────────────
-
-    def fit_to_view(self) -> None:
-        if self._pixmap_item:
-            self._zoom_factor = 1.0
-            self.resetTransform()
-            self.fitInView(
-                self._scene.sceneRect(),
-                Qt.AspectRatioMode.KeepAspectRatio,
-            )
-
     # ── Modes ─────────────────────────────────────────────────────────
 
     def set_peak_picking_enabled(self, enabled: bool) -> None:
@@ -466,22 +403,6 @@ class ImageCanvas(QGraphicsView):
             self._crop_start_pos = None
 
     # ── Events ────────────────────────────────────────────────────────
-
-    def wheelEvent(self, event: QWheelEvent | None) -> None:
-        if event is None:
-            return
-        delta = event.angleDelta().y()
-        if delta > 0:
-            factor = self._ZOOM_STEP
-        elif delta < 0:
-            factor = 1.0 / self._ZOOM_STEP
-        else:
-            return
-        new_zoom = self._zoom_factor * factor
-        if self._MIN_ZOOM <= new_zoom <= self._MAX_ZOOM:
-            self._zoom_factor = new_zoom
-            self.scale(factor, factor)
-            self.zoom_changed.emit(self._zoom_factor)
 
     _MERGE_THRESHOLD_PX = 20  # Proximity to a boundary that triggers "Merge" option
 
@@ -553,24 +474,16 @@ class ImageCanvas(QGraphicsView):
             event.accept()
             return
 
-        # Pan
-        if event.button() == Qt.MouseButton.MiddleButton or (
-            event.button() == Qt.MouseButton.LeftButton
-            and event.modifiers() & Qt.KeyboardModifier.ControlModifier
-        ):
-            self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
-            super().mousePressEvent(event)
-            return
-
-        # Default — pass to scene items (LaneBorderItem, BandOverlayItem)
+        # Default: ImageView pans on middle / Ctrl+drag, otherwise scene items
+        # (LaneBorderItem, BandOverlayItem) get the press.
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
         if self._crop_mode and self._crop_start_pos is not None:
             current_pos = self.mapToScene(event.position().toPoint())
             rect = QRectF(self._crop_start_pos, current_pos).normalized()
-            if self._pixmap_item:
-                rect = rect.intersected(self._pixmap_item.boundingRect())
+            if self.has_image:
+                rect = rect.intersected(self.image_rect)
             if self._crop_rect_item:
                 self._crop_rect_item.setRect(rect)
             event.accept()
@@ -636,13 +549,9 @@ class ImageCanvas(QGraphicsView):
             event.accept()
             return
 
-        if self.dragMode() == QGraphicsView.DragMode.ScrollHandDrag:
-            self.setDragMode(QGraphicsView.DragMode.NoDrag)
-
         super().mouseReleaseEvent(event)
 
     def cleanup(self) -> None:
         """Release UI resources. Called when the plugin panel is closed."""
         self.clear_overlays()
-        if self._scene:
-            self._scene.clear()
+        super().cleanup()
