@@ -148,6 +148,10 @@ jobs:
           uv run --with pip-audit pip-audit -r reqs.txt --no-deps --disable-pip
         shell: bash
 
+      - name: License compliance check
+        run: uv run karcytics-sdk check-licenses
+        shell: bash
+
   test:
     name: Tests (${{ matrix.os }})
     needs: [check_version, lint-and-audit]

@@ -2,8 +2,12 @@
 
 from typing import Any
 
-__version__ = "1.2.2"
+from karcytics_sdk.plugin.version import read_plugin_version
+
 __plugin_id__ = "western_blot"
+# pyproject.toml's [project].version is the single source of truth (and the
+# release trigger); a hard-coded copy here had drifted to 1.2.2.
+__version__ = read_plugin_version(__file__, __plugin_id__)
 
 
 def get_panel_class() -> type:

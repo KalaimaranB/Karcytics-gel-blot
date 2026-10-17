@@ -254,7 +254,7 @@ class BaseLanesStep(WizardStep):
             self.run_detection(panel)
 
     def run_detection(self, panel: WizardPanel) -> None:
-        from karcytics_sdk.plugin import task_scheduler
+        from karcytics_sdk.plugin import submit_task
 
         try:
             analyzer = self.get_analyzer(panel)
@@ -273,15 +273,7 @@ class BaseLanesStep(WizardStep):
             self.lbl_status.setText("⌛  Detecting lanes...")
             theme_manager.apply_style(self.lbl_status, "color: {FG_PRIMARY};")
 
-            worker = task_scheduler.submit(analyzer, analyzer.state)
-            task_id = getattr(worker, "task_id", "")
-
-            def _on_finished(tid, results):
-                if tid != task_id:
-                    return
-                task_scheduler.task_finished.disconnect(_on_finished)
-                task_scheduler.task_error.disconnect(_on_error)
-
+            def _on_finished(results):
                 lanes = results.get("lanes", [])
                 analyzer.state.lanes = lanes
 
@@ -303,19 +295,13 @@ class BaseLanesStep(WizardStep):
 
                 self._panel.state_changed.emit()
 
-            def _on_error(tid, error_msg):
-                if tid != task_id:
-                    return
-                task_scheduler.task_finished.disconnect(_on_finished)
-                task_scheduler.task_error.disconnect(_on_error)
-
+            def _on_error(error_msg):
                 self.btn_detect.setEnabled(True)
                 self.lbl_status.setText(f"❌  {error_msg}")
                 theme_manager.apply_style(self.lbl_status, "color: {ACCENT_DANGER};")
                 logger.error(f"Lane detection task error: {error_msg}")
 
-            task_scheduler.task_finished.connect(_on_finished)
-            task_scheduler.task_error.connect(_on_error)
+            submit_task(analyzer, analyzer.state, on_finished=_on_finished, on_error=_on_error)
 
         except Exception as e:
             self.btn_detect.setEnabled(True)
