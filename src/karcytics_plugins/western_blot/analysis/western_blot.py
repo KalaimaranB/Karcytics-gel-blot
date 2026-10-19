@@ -38,15 +38,6 @@ from typing import Literal
 
 import numpy as np
 import pandas as pd
-from karcytics_sdk.contrib.image_utils import (
-    adjust_contrast,
-    auto_detect_inversion,
-    crop_to_content,
-    enhance_for_band_detection,
-    invert_image,
-    load_and_convert,
-    rotate_image,
-)
 from karcytics_sdk.plugin import AnalysisBase
 from numpy.typing import NDArray
 from scipy.ndimage import uniform_filter1d
@@ -54,6 +45,15 @@ from scipy.ndimage import uniform_filter1d
 from .band_matching import (
     align_lanes_by_correlation,
     assign_matched_bands,
+)
+from .image_utils import (
+    adjust_contrast,
+    auto_detect_inversion,
+    crop_to_content,
+    enhance_for_band_detection,
+    invert_image,
+    load_and_convert,
+    rotate_image,
 )
 from .lane_detection import LaneROI, detect_lanes_projection
 from .peak_analysis import (

@@ -409,7 +409,7 @@ class BaseLoadStep(WizardStep):
             self._panel.status_message.emit("Load an image first.")
             return
         try:
-            from karcytics_sdk.contrib.image_utils import auto_detect_rotation
+            from ...analysis.image_utils import auto_detect_rotation
 
             self.lbl_auto_result.setText("⏳  Detecting rotation…")
             self.btn_auto_rotation.setEnabled(False)
@@ -473,7 +473,7 @@ class BaseLoadStep(WizardStep):
             self._panel.status_message.emit("Load and preprocess an image first.")
             return
         try:
-            from karcytics_sdk.contrib.image_utils import calculate_band_crop_region
+            from ...analysis.image_utils import calculate_band_crop_region
 
             self.btn_auto_crop.setEnabled(False)
             self.btn_auto_crop.repaint()
@@ -483,7 +483,6 @@ class BaseLoadStep(WizardStep):
                 image = analyzer.state.processed_image
             region = calculate_band_crop_region(
                 image,
-                dark_threshold=0.85,
                 min_band_width_frac=0.01,
                 min_band_height_frac=0.01,
                 vertical_padding_frac=0.15,
