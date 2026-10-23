@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from karcytics_plugins.western_blot.analysis.image_utils import (
+from karcytics_plugins.gel_blot.analysis.image_utils import (
     auto_crop_to_bands,
     auto_detect_inversion,
     crop_to_content,

@@ -38,7 +38,7 @@ the correct WB lane.  Unmapped WB lanes receive a factor of 1.0
 
 Example::
 
-    from karcytics_plugins.western_blot.analysis.ponceau import PonceauAnalyzer
+    from karcytics_plugins.gel_blot.analysis.ponceau import PonceauAnalyzer
 
     pon = PonceauAnalyzer()
     pon.load_image("ponceau.jpg")
@@ -82,7 +82,7 @@ class PonceauAnalyzer(AnalysisBase):
     Delegates background tasks to the inner WesternBlotAnalyzer.
     """
 
-    def __init__(self, plugin_id: str = "western_blot") -> None:
+    def __init__(self, plugin_id: str = "gel_blot") -> None:
         super().__init__(plugin_id)
         # Delegate all image processing to WesternBlotAnalyzer
         self._wb = WesternBlotAnalyzer(plugin_id)

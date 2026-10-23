@@ -1,10 +1,10 @@
-"""Western Blot Densitometry Plugin for Karcytics."""
+"""Gel & Blot Analysis plugin for Karcytics."""
 
 from typing import Any
 
 from karcytics_sdk.plugin.version import read_plugin_version
 
-__plugin_id__ = "western_blot"
+__plugin_id__ = "gel_blot"
 # pyproject.toml's [project].version is the single source of truth (and the
 # release trigger); a hard-coded copy here had drifted to 1.2.2.
 __version__ = read_plugin_version(__file__, __plugin_id__)
@@ -15,9 +15,9 @@ def get_panel_class() -> type:
 
     Standard Karcytics entry point.
     """
-    from .ui.western_blot_panel import WesternBlotPanel
+    from .ui.gel_blot_panel import GelBlotPanel
 
-    return WesternBlotPanel
+    return GelBlotPanel
 
 
 def cleanup() -> None:
@@ -36,7 +36,7 @@ from karcytics_sdk.plugin.context import PluginContext  # noqa: E402
 def initialize(context: PluginContext) -> Any:
     """V3 Plugin Entry Point."""
     logger = context.get("logger")
-    logger.info("Initializing Western Blot Densitometry with PluginContext")
+    logger.info("Initializing Gel & Blot Analysis with PluginContext")
 
     # Return the module itself so the core can call .get_panel_class(), .cleanup(), etc.
     import sys

@@ -1,4 +1,6 @@
-# 🎞️ Western Blot Module: Automated Densitometry
+# Gel & Blot Analysis
+
+> Formerly *Western Blot Densitometry*. Being rebuilt as the Gel & Blot workbench: see [the overhaul plan](./docs/developer/plans/OVERHAUL_PLAN.md).
 
 This module provides a high-precision pipeline for quantifying Western Blot and Ponceau S stains. It replicates the gold-standard ImageJ protocol while removing human bias through automated peak-finding and dynamic lane mapping.
 

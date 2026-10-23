@@ -398,14 +398,14 @@ class WBResultsStep(WizardStep):
 
         try:
             # 2. Get the main Panel (the aggregator we modified earlier)
-            # WBResultsStep -> WizardPanel -> QStackedWidget -> WesternBlotPanel
+            # WBResultsStep -> WizardPanel -> QStackedWidget -> GelBlotPanel
             wb_panel = panel.parent().parent()
 
             # 3. Grab the dual-integrated payload (WB + Ponceau)
             if hasattr(wb_panel, "export_workflow"):
                 payload = wb_panel.export_workflow()
             else:
-                raise AttributeError("WesternBlotPanel does not have export_workflow method.")
+                raise AttributeError("GelBlotPanel does not have export_workflow method.")
 
             # 4. Access ProjectManager via the window
             # Adjust 'project_manager' string if your MainWindow variable name differs

@@ -18,7 +18,7 @@ fully overridable.
 
 Example::
 
-    from karcytics_plugins.western_blot.analysis.western_blot import WesternBlotAnalyzer
+    from karcytics_plugins.gel_blot.analysis.western_blot import WesternBlotAnalyzer
 
     analyzer = WesternBlotAnalyzer()
     analyzer.load_image("my_blot.tif")
@@ -92,7 +92,7 @@ class WesternBlotAnalyzer(AnalysisBase):
         df = analyzer.get_results()
     """
 
-    def __init__(self, plugin_id: str = "western_blot") -> None:
+    def __init__(self, plugin_id: str = "gel_blot") -> None:
         """Initialize an empty analyzer."""
         super().__init__(plugin_id)
         self.state = AnalysisState()

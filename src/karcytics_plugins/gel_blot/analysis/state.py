@@ -135,7 +135,7 @@ class AnalysisState(PluginState):
     # ── Densitometry ──────────────────────────────────────────────────
     results_df: pd.DataFrame | None = None
 
-    # ── UI/wizard position, attached by WesternBlotPanel.get_state() ───
+    # ── UI/wizard position, attached by GelBlotPanel.get_state() ───
     metadata: dict = field(default_factory=dict)
 
     # Inside AnalysisState (or your module's main analyzer)

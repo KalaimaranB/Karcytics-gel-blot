@@ -169,7 +169,7 @@ class SetupScreen(QWidget):
         content_layout.addWidget(always_lbl)
 
         wb_card = _OptionCard(
-            title="Western Blot Densitometry",
+            title="Gel & Blot Analysis",
             description=("Load image → detect lanes → detect bands → compute relative densities."),
             checked=True,
         )

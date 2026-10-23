@@ -1,5 +1,5 @@
 [project]
-name = "western_blot"
+name = "gel_blot"
 version = "1.2.4"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -29,24 +29,24 @@ dev = [
 ]
 
 [tool.karcytics.plugin]
-id = "western_blot"
-display_name = "Western Blot Densitometry"
+id = "gel_blot"
+display_name = "Gel & Blot Analysis"
 min_core_version = "2.0.0"
-entry_point = "karcytics_plugins.western_blot:initialize"
+entry_point = "karcytics_plugins.gel_blot:initialize"
 process_model = "isolated"
 is_beta = true
 requires = ["task_scheduler", "logger", "event_bus"]
-tags = ["western blot", "densitometry", "ponceau", "gel electrophoresis", "protein quantification", "bioinformatics"]
-homepage = "https://github.com/KalaimaranB/Karcytics-western-blot"
+tags = ["gel", "blot", "western blot", "densitometry", "ponceau", "total protein", "gel electrophoresis", "dot blot", "protein quantification", "bioinformatics"]
+homepage = "https://github.com/KalaimaranB/Karcytics-gel-blot"
 # tests/ is excluded from the release ZIP (see .github/workflows/release.yml's
 # "Build Release ZIP" step), so it must never be hashed into security.json either
 # — otherwise the shipped ledger claims files that were never packaged, and
 # install-time discovery correctly rejects the plugin as UNTRUSTED.
 custom_exclusions = ["tests"]
-description = """
-A high-precision pipeline for quantifying Western Blot and Ponceau S stains. \
-Replicates the gold-standard ImageJ densitometry protocol while removing human bias through \
-automated lane mapping, rolling-ball baseline subtraction, and objective peak-finding.\
+description = """\
+Quantify gels and blots: western blots (chemiluminescent and fluorescent), Ponceau S and other \
+total-protein stains, with lane-anchored editing, molecular-weight calibration, loading \
+normalisation and replicate statistics. Being rebuilt as the Gel & Blot workbench.\
 """
 authors = [
   { name = "Kalaimaran Balasothy", role = "Lead Developer", permissions = ["sign_code"], github = "KalaimaranB", avatar_url = "https://avatars.githubusercontent.com/u/166263319?v=4", details = "Biomedical Engineering student (Bioinformatics & Cellular Engineering) at UBC. Lead architect of Karcytics, specializing in cellular informatics, multi-dimensional lab data processing, and software automation." },
@@ -107,15 +107,15 @@ module = [
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-# Pre-existing debt from before this mypy config was enforced: WesternBlotPanel
+# Pre-existing debt from before this mypy config was enforced: GelBlotPanel
 # follows the SDK's documented pattern of attaching extra state directly onto
 # a WizardPanel instance at runtime (wizard.analyzer = ..., see
-# ui/western_blot_panel.py's _on_start_analysis), which mypy can't see since
+# ui/gel_blot_panel.py's _on_start_analysis), which mypy can't see since
 # WizardPanel itself doesn't declare those attributes. Disabling attr-defined/
 # union-attr here (not repo-wide) rather than annotating ~300 individual call
 # sites by hand — scoped out of the biopro->karcytics_sdk migration
 # deliberately, tracked as follow-up, not silently dropped.
-module = ["karcytics_plugins.western_blot.ui.*"]
+module = ["karcytics_plugins.gel_blot.ui.*"]
 disable_error_code = ["attr-defined", "union-attr"]
 ignore_missing_imports = true
 

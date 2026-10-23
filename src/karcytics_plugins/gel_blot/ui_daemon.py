@@ -61,14 +61,14 @@ def _build_plugin_context() -> Any:
     from karcytics_sdk.plugin.runtime_services import event_bus, task_scheduler
 
     manifest = PluginManifest(
-        name="western_blot",
-        entry_point="karcytics_plugins.western_blot:initialize",
+        name="gel_blot",
+        entry_point="karcytics_plugins.gel_blot:initialize",
         sdk_version="2.0",
         requires=["task_scheduler", "logger", "event_bus"],
     )
     services = {
         "task_scheduler": task_scheduler,
-        "logger": __import__("logging").getLogger("plugin.western_blot"),
+        "logger": __import__("logging").getLogger("plugin.gel_blot"),
         "event_bus": event_bus,
     }
     return PluginContext(services=services, manifest=manifest)
@@ -79,7 +79,7 @@ def main() -> None:
     from karcytics_sdk.plugin.ui_daemon_runtime import send_event
 
     def _build_panel() -> Any:
-        from karcytics_plugins.western_blot import initialize
+        from karcytics_plugins.gel_blot import initialize
 
         context = _build_plugin_context()
         plugin_module = initialize(context)
@@ -100,9 +100,9 @@ def main() -> None:
     # since RequestDispatcher.register() replaces on name collision.
     run_ui_daemon(
         _build_panel,
-        window_title="Western Blot Densitometry",
+        window_title="Gel & Blot Analysis",
         window_size=(1400, 900),
-        plugin_id="western_blot",
+        plugin_id="gel_blot",
     )
 
 

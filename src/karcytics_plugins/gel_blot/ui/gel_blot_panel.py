@@ -5,7 +5,7 @@ so the user can choose optional stages (Ponceau normalization), then
 builds a ``WizardPanel`` with the correct step list and switches to it.
 
 This file is intentionally thin — all analysis logic lives in the step
-classes under ``karcytics_plugins/western_blot/ui/steps/``.
+classes under ``karcytics_plugins/gel_blot/ui/steps/``.
 """
 
 from __future__ import annotations
@@ -42,13 +42,13 @@ _PAGE_SETUP = 0
 _PAGE_WIZARD = 1
 
 
-class _WesternBlotWizardPanel(WizardPanel):
+class _GelBlotWizardPanel(WizardPanel):
     """WizardPanel with the Western-Blot-specific signals every step class emits on.
 
     The step classes (``ui/steps/*.py``) emit directly on ``self._panel`` — the
-    wizard instance they were built with, not ``WesternBlotPanel`` — so these
-    signals must live here, mirroring ``WesternBlotPanel``'s own signal set
-    below one-for-one; ``WesternBlotPanel.set_analysis_mode`` then forwards
+    wizard instance they were built with, not ``GelBlotPanel`` — so these
+    signals must live here, mirroring ``GelBlotPanel``'s own signal set
+    below one-for-one; ``GelBlotPanel.set_analysis_mode`` then forwards
     each of them onward.
     """
 
@@ -74,7 +74,7 @@ class _WesternBlotWizardPanel(WizardPanel):
                 step.set_canvas(canvas)
 
 
-class WesternBlotPanel(PluginBase):
+class GelBlotPanel(PluginBase):
     """Western Blot entry point — setup screen then wizard.
 
     Exposes the same signals as the original monolithic panel so
@@ -99,7 +99,7 @@ class WesternBlotPanel(PluginBase):
     data_ready = Signal()
 
     def __init__(self, parent=None) -> None:
-        super().__init__("western_blot", parent)
+        super().__init__("gel_blot", parent)
         self._canvas: ImageCanvas | None = None
         self.canvas: ImageCanvas | None = None
         self._wizard: WizardPanel | None = None
@@ -320,7 +320,7 @@ class WesternBlotPanel(PluginBase):
         wb_lanes.run_detection = _run_and_update  # type: ignore[method-assign]
 
         # Build wizard
-        wizard = _WesternBlotWizardPanel(steps=steps, title="Western Blot Analysis")
+        wizard = _GelBlotWizardPanel(steps=steps, title="Western Blot Analysis")
 
         # Attach analyzers directly on the wizard instance so steps can
         # access them via panel.analyzer / panel.ponceau_analyzer
@@ -622,7 +622,7 @@ class WesternBlotPanel(PluginBase):
             }
 
         payload = {
-            "western_blot": wb_payload,
+            "gel_blot": wb_payload,
             "ponceau": ponceau_payload,
             "integration": integration_data,
         }
@@ -679,7 +679,7 @@ class WesternBlotPanel(PluginBase):
             return True
 
         # --- Reconstruct Pipelines ---
-        wb_success = _restore_analyzer(self.analyzer, payload.get("western_blot"), "Western Blot")
+        wb_success = _restore_analyzer(self.analyzer, payload.get("gel_blot"), "Western Blot")
         if not wb_success:
             return  # Halt if WB image is missing
 

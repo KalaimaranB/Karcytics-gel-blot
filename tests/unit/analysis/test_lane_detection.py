@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from karcytics_plugins.western_blot.analysis.lane_detection import (
+from karcytics_plugins.gel_blot.analysis.lane_detection import (
     LaneROI,
     compute_vertical_projection,
     create_equal_lanes,

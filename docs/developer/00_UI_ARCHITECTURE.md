@@ -11,7 +11,7 @@ Everything related to the current analysis session is stored in a simple, serial
 
 ## 2. Wizard & Pipeline Steps
 
-The UI consists of a `WesternBlotPanel` which contains a `QStackedWidget`. Each step in the analysis is a `WizardStep`:
+The UI consists of a `GelBlotPanel` which contains a `QStackedWidget`. Each step in the analysis is a `WizardStep`:
 
 1.  **LoadStep**: Image loading and preprocessing (invert, contrast, rotate, crop).
 2.  **LanesStep**: Detects vertical lane boundaries in the preprocessed image.
@@ -20,7 +20,7 @@ The UI consists of a `WesternBlotPanel` which contains a `QStackedWidget`. Each 
 
 ## 3. Communication System (Signals)
 
-Steps communicate via the parent `WesternBlotPanel` through dedicated `Signal` events:
+Steps communicate via the parent `GelBlotPanel` through dedicated `Signal` events:
 
 - `image_changed`: Fired when invert, contrast, or rotation is updated.
 - `lanes_detected`: Fired after a lane-detection pass or manual adjustment.

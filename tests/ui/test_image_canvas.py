@@ -7,7 +7,7 @@ from PySide6.QtCore import QPoint, QRectF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QGraphicsView
 
-from karcytics_plugins.western_blot.ui.image_canvas import ImageCanvas
+from karcytics_plugins.gel_blot.ui.image_canvas import ImageCanvas
 
 pytestmark = pytest.mark.ui
 

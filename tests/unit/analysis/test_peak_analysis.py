@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from karcytics_plugins.western_blot.analysis.peak_analysis import (
+from karcytics_plugins.gel_blot.analysis.peak_analysis import (
     DetectedBand,
     detect_peaks,
     linear_baseline,

@@ -5,15 +5,15 @@ from __future__ import annotations
 import pytest
 import tifffile
 
-from karcytics_plugins.western_blot.ui.steps.wb_lanes import WBLanesStep
-from karcytics_plugins.western_blot.ui.western_blot_panel import WesternBlotPanel
+from karcytics_plugins.gel_blot.ui.gel_blot_panel import GelBlotPanel
+from karcytics_plugins.gel_blot.ui.steps.wb_lanes import WBLanesStep
 
 pytestmark = pytest.mark.ui
 
 
 @pytest.fixture
 def wizard(qtbot, tmp_path, synthetic_blot_image):
-    panel = WesternBlotPanel()
+    panel = GelBlotPanel()
     qtbot.addWidget(panel)
     with qtbot.waitSignals([panel.panel_ready, panel.data_ready], timeout=2000):
         panel.begin_async_init()

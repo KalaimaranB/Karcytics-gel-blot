@@ -1,13 +1,13 @@
 """Unit tests for state.py — in particular, the strict PluginState.__setattr__
 contract (dynamic attribute assignment raises unless the name is a declared
 dataclass field). This is the exact risk flagged during the biopro ->
-karcytics_sdk migration: any field WesternBlotPanel/analyzers set on
+karcytics_sdk migration: any field GelBlotPanel/analyzers set on
 AnalysisState must be declared, or it raises AttributeError at runtime.
 """
 
 import pytest
 
-from karcytics_plugins.western_blot.analysis.state import AnalysisState
+from karcytics_plugins.gel_blot.analysis.state import AnalysisState
 
 pytestmark = pytest.mark.unit
 
@@ -20,7 +20,7 @@ class TestAnalysisState:
         assert state.is_inverted is True
 
     def test_metadata_field_is_settable(self):
-        # WesternBlotPanel.get_state() attaches wizard position here.
+        # GelBlotPanel.get_state() attaches wizard position here.
         state = AnalysisState()
         state.metadata = {"current_step": 2, "max_step": 3}
         assert state.metadata["current_step"] == 2

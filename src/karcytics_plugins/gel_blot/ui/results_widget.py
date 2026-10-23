@@ -421,7 +421,7 @@ class ResultsWidget(QWidget):
             "then click a band on the image."
         )
         self._spin_slots.valueChanged.connect(self._on_slots_changed)
-        # valueChanged is wired externally by WesternBlotPanel.set_results_widget
+        # valueChanged is wired externally by GelBlotPanel.set_results_widget
         # so that changing the count also triggers a results recompute.
         cr.addWidget(self._spin_slots)
         cr.addStretch()

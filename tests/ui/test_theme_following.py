@@ -12,11 +12,11 @@ from karcytics_sdk.plugin.theme_fallback import DynamicColors, theme_manager
 from matplotlib.colors import to_hex
 from PySide6.QtWidgets import QWidget
 
-from karcytics_plugins.western_blot.analysis.state import AnalysisState
-from karcytics_plugins.western_blot.ui.image_canvas import ImageCanvas
-from karcytics_plugins.western_blot.ui.lane_profile_dialog import LaneProfileDialog
-from karcytics_plugins.western_blot.ui.steps.ponceau_bands import _FactorChart
-from karcytics_plugins.western_blot.ui.western_blot_panel import WesternBlotPanel
+from karcytics_plugins.gel_blot.analysis.state import AnalysisState
+from karcytics_plugins.gel_blot.ui.gel_blot_panel import GelBlotPanel
+from karcytics_plugins.gel_blot.ui.image_canvas import ImageCanvas
+from karcytics_plugins.gel_blot.ui.lane_profile_dialog import LaneProfileDialog
+from karcytics_plugins.gel_blot.ui.steps.ponceau_bands import _FactorChart
 
 pytestmark = pytest.mark.ui
 
@@ -76,7 +76,7 @@ class TestThemeFollowing:
 
     def test_theme_switch_leaves_no_unresolved_placeholders(self, qtbot):
         """A `{KEY}` the palette doesn't know stays literal and silently breaks the rule."""
-        panel = WesternBlotPanel()
+        panel = GelBlotPanel()
         qtbot.addWidget(panel)
         with qtbot.waitSignal(panel.data_ready, timeout=2000):
             panel.begin_async_init()

@@ -1,4 +1,4 @@
-# karcytics_plugins/western_blot/analysis/actions/apply_scientific_bands.py
+# karcytics_plugins/gel_blot/analysis/actions/apply_scientific_bands.py
 
 import numpy as np
 

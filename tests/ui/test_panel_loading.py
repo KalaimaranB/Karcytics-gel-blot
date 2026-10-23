@@ -7,26 +7,26 @@ duck-types hasattr(panel, "panel_ready") and drives the loader's
 
 import pytest
 
-from karcytics_plugins.western_blot.ui.western_blot_panel import WesternBlotPanel
+from karcytics_plugins.gel_blot.ui.gel_blot_panel import GelBlotPanel
 
 pytestmark = pytest.mark.ui
 
 
 class TestLoadingProtocol:
     def test_panel_exposes_ready_signals(self, qtbot):
-        panel = WesternBlotPanel()
+        panel = GelBlotPanel()
         qtbot.addWidget(panel)
         assert hasattr(panel, "panel_ready")
         assert hasattr(panel, "data_ready")
 
     def test_heavy_widgets_not_built_synchronously(self, qtbot):
-        panel = WesternBlotPanel()
+        panel = GelBlotPanel()
         qtbot.addWidget(panel)
         assert panel.canvas is None
         assert panel.results_widget is None
 
     def test_begin_async_init_emits_panel_ready_then_data_ready(self, qtbot):
-        panel = WesternBlotPanel()
+        panel = GelBlotPanel()
         qtbot.addWidget(panel)
 
         # Both signals must be armed before begin_async_init() runs — data_ready
@@ -43,9 +43,9 @@ class TestLoadingProtocol:
         instance (self._panel.image_changed.emit(...), etc.), so the wizard
         built here must actually carry those signals — a plain
         karcytics_sdk.plugin.wizard.WizardPanel does not declare them, only
-        WesternBlotPanel's own _WesternBlotWizardPanel subclass does.
+        GelBlotPanel's own _GelBlotWizardPanel subclass does.
         """
-        panel = WesternBlotPanel()
+        panel = GelBlotPanel()
         qtbot.addWidget(panel)
 
         with qtbot.waitSignals([panel.panel_ready, panel.data_ready], timeout=2000, raising=True):
@@ -58,7 +58,7 @@ class TestLoadingProtocol:
         three extra steps (PonceauLoadStep, PonceauLanesStep, PonceauBandsStep)
         get build_page()'d eagerly too, at wizard construction time.
         """
-        panel = WesternBlotPanel()
+        panel = GelBlotPanel()
         qtbot.addWidget(panel)
 
         with qtbot.waitSignals([panel.panel_ready, panel.data_ready], timeout=2000, raising=True):

@@ -1,4 +1,4 @@
-# Western Blot Densitometry
+# Gel & Blot Analysis
 
 A high-precision pipeline for quantifying Western Blot and Ponceau S stains, built as a
 [Karcytics](https://github.com/KalaimaranB) plugin. It replicates the gold-standard ImageJ

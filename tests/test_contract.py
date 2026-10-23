@@ -5,5 +5,5 @@ from pathlib import Path
 from karcytics_sdk.testing import ContractTestBase
 
 
-class TestWesternBlotContract(ContractTestBase):
+class TestGelBlotContract(ContractTestBase):
     PLUGIN_DIR = Path(__file__).parent.parent

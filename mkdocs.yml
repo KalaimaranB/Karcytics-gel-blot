@@ -1,10 +1,10 @@
-site_name: Karcytics Western Blot Documentation
-site_url: https://KalaimaranB.github.io/Karcytics-western-blot
-site_description: Documentation for the Karcytics Western Blot Densitometry plugin.
+site_name: Karcytics Gel & Blot Documentation
+site_url: https://KalaimaranB.github.io/Karcytics-gel-blot
+site_description: Documentation for the Karcytics Gel & Blot Analysis plugin.
 site_author: Kalaimaran Balasothy
 
-repo_name: Karcytics Western Blot
-repo_url: https://github.com/KalaimaranB/Karcytics-western-blot
+repo_name: Karcytics Gel & Blot
+repo_url: https://github.com/KalaimaranB/Karcytics-gel-blot
 
 theme:
   name: material

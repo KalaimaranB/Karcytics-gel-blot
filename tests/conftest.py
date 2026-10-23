@@ -1,4 +1,4 @@
-"""Shared pytest fixtures for the western_blot plugin test suite.
+"""Shared pytest fixtures for the gel_blot plugin test suite.
 
 Unlike flow-cytometry's conftest.py, this does not replace karcytics_sdk
 with a hand-maintained MagicMock shim. The real karcytics_sdk (resolved via

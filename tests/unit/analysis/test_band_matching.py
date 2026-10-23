@@ -2,7 +2,7 @@
 
 import pytest
 
-from karcytics_plugins.western_blot.analysis.band_matching import (
+from karcytics_plugins.gel_blot.analysis.band_matching import (
     assign_matched_bands,
     calculate_scientific_boundaries,
 )
