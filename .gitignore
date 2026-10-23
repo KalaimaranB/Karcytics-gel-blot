@@ -44,3 +44,6 @@ dist/
 
 # Karcytics specific
 .plugin_venv/
+
+# Real lab images: kept local unless the owner approves publishing them (public repo)
+tests/data/private/

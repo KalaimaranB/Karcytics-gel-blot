@@ -1,8 +1,8 @@
 # Plan: turn Western Blot into the Gel & Blot workbench
 
-**Status:** written 2026-10-22. Nothing started. Resume from the first unchecked checkpoint in [Phases and checkpoints](#7-phases-and-checkpoints).
+**Status:** Phase 0 in progress (started 2026-10-23). Resume from the first unchecked checkpoint in [Phases and checkpoints](#7-phases-and-checkpoints).
 
-**Commits:** everything goes directly on `main` in `Karcytics-western-blot` and `Karcytics-SDK`. No branches. At least one commit per checkpoint group, conventional-commit messages. Other sessions may have uncommitted edits in these repos, so stage by path.
+**Commits:** everything goes directly on `main` in this repo, `Karcytics-SDK` and `Karcytics-Distribution`. The Hub (`Karcytics`) keeps its `develop` + `chore/*` branch flow. At least one commit per checkpoint group, conventional-commit messages. Other sessions may have uncommitted edits in these repos, so stage by path.
 
 **Pace:** one phase at a time. After each phase: commit, report what can be tried live, and wait for review before starting the next one. The plugin must stay runnable at every commit.
 
@@ -18,19 +18,21 @@ Today the module quantifies one image of one blot for one target: load → lanes
 
 The goal is a tool that covers how blots are actually run and published:
 
-- several images of one membrane (exposures, fluorescent channels, reprobes, total-protein stains)
+- several images of one membrane (exposures, fluorescent channels, reprobes, total-protein stains, phone photos), including membranes cut into pieces
 - named targets with molecular weights
-- replicate blots with statistics
+- replicate blots with thorough statistics
 - publication figures with their uncropped source
 - other gel and blot types (total-protein stains, DNA/RNA gels, dot/slot blots, EMSA, zymography)
+
+The module is renamed **Gel & Blot** everywhere: id `gel_blot`, package `karcytics_plugins.gel_blot`, repo `Karcytics-gel-blot`. No one else uses it, so nothing needs migrating.
 
 The overhaul is UI-first, as agreed: the new workbench is built on a clean domain model wrapping today's algorithms, then the algorithms are corrected and extended underneath it.
 
 ```
 Images ─► Lanes ─► Bands ─► Normalize ─► Compare
 (roles,    (geometry,  (targets,   (loading control,  (replicates,
- exposures, ladder,     background, total protein,     stats,
- alignment) curvature)  fitting)    bridge sample)     figure)
+ placement, ladder,     background, total protein,     statistics,
+ cleanup)   curvature)  fitting)    bridge sample)     figure)
 ```
 
 ## 2. Findings this plan fixes
@@ -59,7 +61,7 @@ Images ─► Lanes ─► Bands ─► Normalize ─► Compare
 - **OCP:** a new background method, lane finder or normalisation means editing the analyzer and the step classes. No registries.
 - **LSP:** `PonceauAnalyzer` is an `AnalysisBase` that forwards `*args, **kwargs` to a wrapped `WesternBlotAnalyzer`. "Ponceau" is a second pipeline when it should be an image with a role.
 - **ISP:** step classes receive the whole wizard panel and emit on its signals.
-- **DIP:** the panel drives step internals (`step._sync_mode`, `_wb_results_step._compute_results`), and steps emit on `self._panel`.
+- **DIP:** the panel drives step internals (`step._sync_mode`, `_wb_results_step._compute_results`), and steps emit on `self._panel`. In the Hub, `hub_manager.py` falls back to the module id `"western_blot"` for workflows with no module recorded: the Hub shouldn't know any plugin's id.
 
 ### 2.3 DRY
 - Parallel `ponceau_*` and `wb_*` step classes over shared `base_*_step` bases. They exist only because Ponceau is modelled as a separate flow.
@@ -74,7 +76,7 @@ Images ─► Lanes ─► Bands ─► Normalize ─► Compare
 
 ### 2.5 Quantification correctness
 
-These are fixed in Phase 5. Phase 0 documents them as `xfail` accuracy tests.
+These are fixed in Phase 5. Phase 0 documents them as strict `xfail` accuracy tests.
 
 1. **Display contrast changes measured values.** `preprocess` applies α·x+β with clipping to the image that lanes and bands are measured on.
 2. **Raw counts lost.** `load_and_convert` rescales to [0,1] and runs `rgb2gray`, so saturation can't be detected and two-colour fluorescent images are destroyed.
@@ -84,7 +86,30 @@ These are fixed in Phase 5. Phase 0 documents them as `xfail` accuracy tests.
 6. **Integration windows are ±FWHM**, so neighbouring bands overlap and share signal. Doublets aren't separated.
 7. **Lanes are straight full-height rectangles** with boundaries at the midpoints between centres, so lane edges and smiling gels are measured as-is.
 
-### 2.6 Test gap
+### 2.6 What the user's own images show (2026-10-23)
+
+Kept locally in `tests/data/private/` (gitignored, because the repo is public).
+
+**`western_chemi_01.png`** (chemiluminescent):
+- An 8-bit RGBA export. The alpha channel isn't fully opaque (237–246) and the RGB channels aren't identical, so the reader must handle both properly instead of calling `rgb2gray`.
+- Maximum value 216, so it's probably rescaled by the imager software. Treat it as display-scaled data and say so in QC.
+- Bands are dark on light; there are two wide, touching sample lanes and a ladder on the right.
+- Black dust specks (1,545 pixels at 0) and pale blotches.
+- It looks like **a piece of a larger membrane**.
+
+**`ponceau_photo_01.jpg`** (Ponceau S):
+- A phone photo: perspective, paper-towel texture around the membrane, uneven lighting.
+- Red stain, plus a **coloured prestained ladder** (blue, pink, yellow-green).
+- It looks like the whole membrane, with more lanes than the chemi piece.
+
+What this means for the plan:
+1. **Images can cover part of a membrane.** An image needs a *placement* in membrane coordinates (a similarity transform, optionally mirrored), found by matching landmarks such as ladder bands. Phase correlation only works between images with the same framing.
+2. **Phone photos are a real input.** They need membrane straightening (four-corner perspective correction), illumination flattening, a membrane ROI, and a stain-aware colour-to-signal conversion (colour deconvolution with a red-stain vector).
+3. **Prestained ladders are coloured**, so a colour photo can identify the ladder lane and its marker bands.
+4. **Artifacts are common.** The tool needs speckle and blotch detection as a QC check, and an *exclude region* brush whose pixels are filled from the surrounding background.
+5. **Two touching lanes defeat automatic lane finding.** The lane count from the loading plan should constrain the finder.
+
+### 2.7 Test gap
 - 11 test files.
 - No synthetic ground-truth blots, so no test checks that a number is *right*.
 - Three tests only check that something exists (KS371).
@@ -93,7 +118,13 @@ These are fixed in Phase 5. Phase 0 documents them as `xfail` accuracy tests.
 ## 3. Ground rules
 
 1. **SDK first, SDK to the max.** Before writing a widget, dialog, task runner, form, logger, undo stack, citation or image reader, use the SDK's (see [§5](#5-sdk-usage-map)). The doctor is the referee: new and rewritten files must have **zero** doctor warnings, and the baseline only ever goes down.
-2. **What goes into the SDK.** Code moves into the SDK only when ≥2 plugins use it, now or as soon as it lands. Three items qualify, because CytoMetrics already has local versions of each: the stage rail, the parameter form, and the experiment/condition statistics. Everything else stays local. Changes land in the SDK with a version bump before the Western Blot commit that needs them.
+2. **What goes into the SDK.** Code moves into the SDK only when ≥2 plugins use it, now or as soon as it lands (confirmed by the user 2026-10-22). Four things qualify, because CytoMetrics has local versions of or uses for them:
+   - the stage rail
+   - the parameter form
+   - an `ImageView` view-change signal
+   - experiment statistics
+
+   Everything blot-specific stays local. SDK changes land with a version bump before the Gel & Blot commit that needs them.
 3. **SOLID in practice.**
    - `analysis/` never imports Qt.
    - Every algorithm family is a `Protocol` plus a registry, so adding one means adding a file, not editing a switch.
@@ -101,16 +132,17 @@ These are fixed in Phase 5. Phase 0 documents them as `xfail` accuracy tests.
    - Views receive what they draw, never the panel.
 4. **DRY in practice.**
    - One geometry model is read by every view.
-   - One band table is the source of exports, results, figures and stats.
+   - One band table is the source of exports, results, figures and statistics.
    - An image's role replaces every parallel "Ponceau vs WB" code path.
 5. **KISS in practice.**
-   - One raw image per file, never modified. Orientation and crop are transforms and an ROI; display contrast is a view setting.
-   - No back-compat aliases and no `getattr` on own fields.
+   - One raw image per file, never modified. Orientation, placement and crop are transforms and an ROI; display contrast is a view setting.
+   - No back-compat code: old workflows don't exist, so nothing is migrated.
    - Delete code as soon as its replacement reaches parity.
-6. **Accuracy is tested against ground truth.** Synthetic blots with known amounts, not snapshots of today's output (which would freeze today's bugs).
+6. **Accuracy is tested against ground truth.** Synthetic blots with known amounts, not snapshots of today's output (which would freeze today's bugs). Real images test the readers, cleanup and UX.
 7. **Cite published methods in the app and in every export**, through the SDK citation registry. Entries are checked against Crossref when added, never written from memory.
-8. **Licenses: 100% sure or not at all.** Only dependencies with an explicit license compatible with PolyForm Noncommercial (BSD, MIT, Apache). `check-licenses` gates every commit.
+8. **Licenses: 100% sure or not at all.** Only dependencies with an explicit license compatible with PolyForm Noncommercial (BSD, MIT, Apache). `check-licenses` gates every commit. GPL packages such as `pingouin` are out.
 9. **Pre-commit gates commits.** While iterating, run only the tests for the area being changed.
+10. **Real lab images stay local** (`tests/data/private/`, gitignored). Tests that use them skip when the folder is absent. Publishing them takes the user's explicit approval.
 
 ## 4. UX principles: obvious for a first-timer, complete for an expert
 
@@ -118,7 +150,7 @@ The workbench has to be usable by someone who has never opened Karcytics, withou
 
 | Principle | How it shows up |
 |---|---|
-| **Start with something on screen** | The start page offers *Drop a blot image*, *Open a sample blot*, and recent workflows. The sample blot is bundled, so a first-timer can explore before risking their own data. |
+| **Start with something on screen** | The start page offers *Drop a blot image*, *Open a sample blot*, and recent workflows. The bundled sample blot is synthetic (made by the test fixture), so a first-timer can explore before risking their own data. |
 | **Do the obvious thing automatically** | Opening an image runs orientation, lane finding and band finding with defaults. The user starts by correcting, not by configuring. |
 | **One instruction, one main button per stage** | The stage panel always opens with a plain sentence ("Check that each lane sits between two dashed lines") and one primary action ("Find lanes again"). |
 | **Progressive disclosure** | Each stage shows 2–4 basic settings. Everything else sits under *Advanced*, generated from the algorithm's declared parameters, each with a help tooltip and units. |
@@ -127,6 +159,7 @@ The workbench has to be usable by someone who has never opened Karcytics, withou
 | **Nothing is final** | Any stage can be reopened at any time and later stages update live. Every edit is undoable (Ctrl+Z / Ctrl+Shift+Z). |
 | **Consistent gestures** | The same mouse actions everywhere (table below). Press **?** to see them over the canvas. Hovering anything shows its action in the status line. |
 | **Words, not jargon** | "Background" before "rolling ball", "signal-to-noise" before "SNR". Terms of art are kept, with a tooltip on first use. Units are always shown. |
+| **Statistics answer a question** | The user picks the question ("Is each treatment different from control?"). The tool recommends a test from the design and the assumption checks, and says why in one sentence. Experts can override every choice. |
 | **Colour is never the only signal** | Saturated values are hatched and prefixed with ≥. Status lights also carry an icon and text. Colours come from the theme. |
 | **Flexible where experts need it** | Every automatic result can be overridden by hand. All parameters are exposed under *Advanced*, and *Save as my defaults* is remembered per user via `PluginConfig`. Factor rows in the loading plan are user-defined. Every number is exportable. |
 | **Learn by doing** | Academy courses (Phase 10) run on the bundled sample blots. |
@@ -137,7 +170,7 @@ The workbench has to be usable by someone who has never opened Karcytics, withou
 |---|---|
 | Click | Select a lane, band or target. The selection is shared by the header, canvas, trace and results. |
 | Drag a dashed line | Move a lane edge. |
-| Right-click | Context menu for what's under the cursor (split or merge lanes, add a gap, delete a band, name a target). |
+| Right-click | Context menu for what's under the cursor (split or merge lanes, add a gap, delete a band, name a target, exclude a region). |
 | Shift + drag on a lane | Draw a manual integration window. |
 | Middle-drag or Ctrl+drag / wheel | Pan / zoom. All aligned views move with the canvas. |
 | ← → and ↑ ↓ | Previous/next lane, previous/next band. |
@@ -181,38 +214,44 @@ The mockup omits one thing: a **stage panel** on the right. It holds the instruc
 | **New in SDK (Phase 1)** | `StageRail` (horizontal stepper with per-stage status) | CytoMetrics' local `StepBar`; the vertical `StepIndicator` doesn't fit a top bar |
 | **New in SDK (Phase 1)** | `Param` + `ParamsForm` (declared parameters → generated Basic/Advanced form) | CytoMetrics' `segment/base.Param` + `ui/params_form.py` |
 | **New in SDK (Phase 1)** | `ImageView.view_changed` signal (visible scene rect after zoom or pan) | Lets aligned views follow the canvas without subclass hacks |
-| **New in SDK (Phase 7)** | `contrib.experiment`: condition/replicate grouping, summaries (mean, SD, SEM, n), standard tests | CytoMetrics' `batch.condition_summary` and experiment grouping |
+| **New in SDK (Phase 7)** | `contrib.stats` and `contrib.experiment`: grouping, summaries, tests, effect sizes, power (§7, Phase 7) | CytoMetrics' `batch.condition_summary` and experiment grouping |
 
 ## 6. Target architecture
 
 ```
-karcytics_plugins/western_blot
+karcytics_plugins/gel_blot
   analysis/                       no Qt; strict typing; fully unit-tested
     model/
       image.py        BlotImage: raw array (native dtype, never modified), role, exposure_s, channel,
-                      detector max → saturation mask; Orientation (rotate/flip/invert) as a transform
+                      detector max → saturation mask; Orientation (rotate/flip/invert) as a transform;
+                      Placement (similarity transform, optional mirror) into membrane coordinates;
+                      exclusion mask (painted-out artifacts)
+      signal.py       colour → signal conversion: grey, single channel, stain-vector deconvolution
       geometry.py     Geometry protocol; LaneGeometry (edges, per-lane centreline for curvature, ROI);
                       GridGeometry (dot/slot blots, Phase 9)
       plan.py         LoadingPlan: LaneSpec(name, kind: sample|ladder|standard|bridge|blank,
-                      factors: dict[str, str], amount)
+                      factors: dict[str, str], biological_replicate, amount)
       target.py       Target(name, expected_mw, window, role: target|loading|total_protein)
-      membrane.py     Membrane: images, geometry, targets, registration per image
+      membrane.py     Membrane: images (each with placement), geometry, targets
       experiment.py   Experiment: membranes, shared plan template, replicate assignment
     stages/           one Protocol + registry per family; each implementation declares
                       id, label, params (SDK Param), citations, describe() → MethodStep
-      lanes/          projection (today's), periodicity, manual
+      prepare/        perspective (four-corner), flatten (illumination), despeckle detection
+      lanes/          projection (today's), periodicity, plan-constrained, manual
       background/     rolling_ball (true opening), lane_edge, linear, als
       bands/          peaks (today's), peak_fit (Gaussian/EMG mixture)
       integrate/      window, valley_split, volume_2d
-      calibrate/      log_linear, cubic, point_to_point; ladders.json presets
-      register/       phase_correlation, manual
+      calibrate/      log_linear, cubic, point_to_point; ladders.json presets (incl. marker colours)
+      place/          landmarks (similarity/affine from point pairs), phase_correlation, manual
       normalize/      loading_target, total_protein, none
     qc.py             Check protocol → Issue(stage, severity, message, lane, target, fix)
     quantify.py       Membrane → BandTable (tidy pandas: one row per lane × target × component)
     results.py        BandTable → ResultTable (normalised, fold change, flags)
+    statistics.py     blot-specific layer over SDK contrib.stats: log-ratio handling, replicate
+                      structure from the plan, the question → test recommendation
     session.py        BlotSession: the single owner; command methods; stage dependency graph
                       (editing lanes marks bands, normalise and compare stale)
-    state.py          WesternBlotState v2 (PluginState) + migrate() from v1 workflows
+    state.py          GelBlotState (PluginState); no v1 migration
     assays.py         AssayPreset (data only): axes, units, stages, default stage choices, checks
     export/           tables (csv/xlsx), figure, supplement, report (methods + BibTeX + hashes)
     citations.py      this plugin's Citation entries
@@ -221,17 +260,17 @@ karcytics_plugins/western_blot
     start_page.py     drop/open image, sample blots, recent workflows, assay choice
     bench/
       lane_axis.py    shared x/y mapping that the aligned views follow (from ImageView.view_changed)
-      blot_canvas.py  ImageView + layers: lanes, bands, saturation, selection, registration overlay
+      blot_canvas.py  ImageView + layers: lanes, bands, saturation, exclusions, selection, placement overlay
       plan_header.py  loading-plan rows aligned to lanes; inline edit; paste from spreadsheet
       mw_ruler.py     px → kDa/bp once calibrated
       target_column.py, lane_trace.py, results_strip.py, readout.py
-    membrane_rail.py  images, roles, exposure/channel, saturation %
+    membrane_rail.py  images, roles, exposure/channel, saturation %, placement status
     stage_panel.py    instruction, primary action, ParamsForm, CitationLabel, issues with Fix
-    experiment_view.py, figure_view.py, shelf.py
-    dialogs/          only what the SDK dialogs can't cover
+    experiment_view.py, stats_view.py, figure_view.py, shelf.py
+    dialogs/          placement (landmark pairs side by side), straighten photo
 ```
 
-Dependency direction: `ui → analysis.session → analysis.{stages, model, qc, quantify}`. Nothing in `analysis` knows about `ui`. Views get the session (or a narrower read interface) by constructor injection.
+Dependency direction: `ui → analysis.session → analysis.{stages, model, qc, quantify, statistics}`. Nothing in `analysis` knows about `ui`. Views get the session (or a narrower read interface) by constructor injection.
 
 ## 7. Phases and checkpoints
 
@@ -241,13 +280,20 @@ Every checkpoint ends with:
 - the plugin runnable
 - a line in the report saying what can be tried live
 
-### Phase 0: safety net and tooling
-- [ ] 0.1 This plan.
-- [ ] 0.2 Doctor in pre-commit (`karcytics-sdk doctor --baseline`), a committed `.karcytics-baseline.json` (306 warnings today), and the Claude Code hook (KS133, KS134).
-- [ ] 0.3 Test tiers and markers to match CytoMetrics and Flow: `tests/{unit,functional,integration,ui,fixtures,data}`, plus `functional`/`slow`/`ui` markers. Release CI gates on everything except `ui`.
-- [ ] 0.4 `tests/fixtures/synthetic_blot.py`: builds a blot from lanes × targets × known amounts. It has knobs for exposure gain, bit depth (8/12/16), detector saturation, smile, lane tilt, background gradient, speckle and noise, and returns the ground truth with the image.
-- [ ] 0.5 Accuracy tests for the current engine on synthetic blots. Each bug in §2.5 is an `xfail(strict=True)` that Phase 5 must flip.
-- [ ] 0.6 Integration test that starts the real `ui_daemon` through `karcytics_sdk.testing.ui_daemon`; contract test via `testing.contract`. Replace the three existence-only tests (KS371).
+### Phase 0: safety net, tooling and the rename
+- [x] 0.1 This plan; real images stored in `tests/data/private/` (gitignored).
+- [ ] 0.2 **Rename to Gel & Blot.**
+  - In this repo: package `karcytics_plugins.western_blot` → `karcytics_plugins.gel_blot`; `[project].name`, plugin `id`, `display_name`, `entry_point`, `tags`, `homepage`, description; `__plugin_id__`; class names (`WesternBlotPanel` → `GelBlotPanel`); CI release asset names; README, CLAUDE.md, docs, mkdocs. The signing hook regenerates `security.json`.
+  - Distribution: `registry.json` key `gel_blot` and `repo_url` (the current URL is still the old `BioPro-western-blot`).
+  - Hub (on a `chore/` branch from `develop`): ECOSYSTEM.md, README, CLAUDE.md, docs. Remove the hard-coded `"western_blot"` fallback in `hub_manager.py` rather than renaming it.
+  - Website: module data and copy.
+  - SDK: the doc and docstring mentions.
+  - GitHub: rename the repo to `Karcytics-gel-blot` (GitHub redirects the old URL) and update the local remote. The local folder name is the user's to change.
+- [ ] 0.3 Doctor in pre-commit (`karcytics-sdk doctor --baseline`), a committed `.karcytics-baseline.json`, and the Claude Code hook (KS133, KS134).
+- [ ] 0.4 Test tiers and markers to match CytoMetrics and Flow: `tests/{unit,functional,integration,ui,fixtures,data}`, plus `functional`/`slow`/`ui`/`real_data` markers. Release CI gates on everything except `ui`.
+- [ ] 0.5 `tests/fixtures/synthetic_blot.py`: builds a blot from lanes × targets × known amounts. It has knobs for exposure gain, bit depth (8/12/16), detector saturation, smile, background gradient, speckle and noise. It returns the ground truth with the image, and also produces the bundled sample blot.
+- [ ] 0.6 Accuracy tests for the current engine on synthetic blots. Each bug in §2.5 is an `xfail(strict=True)` that Phase 5 must flip.
+- [ ] 0.7 Integration test that starts the real `ui_daemon` through `karcytics_sdk.testing.ui_daemon`; contract test via `testing.contract`. Replace the three existence-only tests (KS371). Smoke tests that load the two real images (skipped when absent).
 
 ### Phase 1: SDK foundations (SDK repo first, then a version bump)
 - [ ] 1.1 `StageRail`: horizontal, clickable stages, each with a status (todo, busy, ok, warning, error), an icon plus colour, and a tooltip listing its issues. Themed, keyboard-reachable. Tests in the SDK. CytoMetrics replaces its `StepBar` on its own schedule (noted in its plan).
@@ -256,38 +302,39 @@ Every checkpoint ends with:
   - The form generates Basic and *Advanced* sections, offers reset to default, and saves "my defaults" through `PluginConfig`.
   - Ported from CytoMetrics' `Param` and `params_form.py`; CytoMetrics adopts it on its own schedule.
 - [ ] 1.3 `ImageView.view_changed` signal carrying the visible scene rect on zoom, pan, fit or resize.
-- [ ] 1.4 SDK version bump and release (waits on the user, as CytoMetrics' 1.7 did). Western Blot raises `karcytics-sdk>=` to match.
+- [ ] 1.4 SDK version bump and release (waits on the user, as CytoMetrics' 1.7 did). Gel & Blot raises `karcytics-sdk>=` to match.
 
 ### Phase 2: domain model and session (no Qt)
 - [ ] 2.1 `BlotImage` read through SDK `read_image`:
-  - The native dtype is kept and the raw array is never modified. Detector max comes from the dtype or metadata, giving a saturation mask.
+  - The native dtype is kept and the raw array is never modified. Alpha is dropped and RGB is kept for the signal conversion. Detector max comes from the dtype or metadata, giving a saturation mask.
   - Orientation (rotate, flip, invert) is stored as a transform. Rotation resamples once, into a cached measured image.
   - Contrast is a display setting only (fixes §2.5.1–2 as a side effect of the model).
-- [ ] 2.2 `Geometry` protocol and `LaneGeometry`: edges, per-lane centrelines (straight for now), crop as an ROI.
-- [ ] 2.3 `LoadingPlan`: lane kinds, user-defined factor rows, amounts. Parsing of text pasted from a spreadsheet (tab-separated) and CSV import.
-- [ ] 2.4 `Target` and `Membrane`.
-- [ ] 2.5 Stage protocols and registries. The first implementation in each family **wraps today's algorithm unchanged**, so the UI phase isn't blocked on fixes. Each declares its `Param`s, citations and `describe()`.
-- [ ] 2.6 `quantify.py` → `BandTable`; `results.py` → `ResultTable`. Exports and the results strip read only these.
-- [ ] 2.7 `qc.py` with the first checks: saturation, low signal-to-noise, no ladder, no control lane, sample lanes without a name. Each issue names its stage, and has a fix where one exists.
-- [ ] 2.8 `BlotSession`:
-  - Command methods (set orientation, set lanes, split/merge/gap, add/remove/adjust band, name target, set plan, choose stage method or params).
+- [ ] 2.2 `signal.py`: grey for grey images; the channel (or stain-vector deconvolution) that maximises stain contrast for colour images.
+- [ ] 2.3 `Geometry` protocol and `LaneGeometry`: edges, per-lane centrelines (straight for now), crop as an ROI.
+- [ ] 2.4 `LoadingPlan`: lane kinds, user-defined factor rows, biological-replicate ids, amounts. Parsing of text pasted from a spreadsheet (tab-separated) and CSV import.
+- [ ] 2.5 `Target`, `Placement` and `Membrane`.
+- [ ] 2.6 Stage protocols and registries. The first implementation in each family **wraps today's algorithm unchanged**, so the UI phase isn't blocked on fixes. Each declares its `Param`s, citations and `describe()`.
+- [ ] 2.7 `quantify.py` → `BandTable`; `results.py` → `ResultTable`. Exports and the results strip read only these.
+- [ ] 2.8 `qc.py` with the first checks: saturation, display-scaled 8-bit export, low signal-to-noise, no ladder, no control lane, sample lanes without a name. Each issue names its stage, and has a fix where one exists.
+- [ ] 2.9 `BlotSession`:
+  - Command methods (set orientation, set lanes, split/merge/gap, add/remove/adjust band, name target, set plan, exclude region, choose stage method or params).
   - A stage dependency graph that marks downstream stages stale.
   - Snapshots for the SDK `UndoHistory`.
-- [ ] 2.9 `WesternBlotState` v2 and `migrate()` for v1 workflows. A v1 Ponceau session becomes an image with the total-protein role. Tests load real v1 workflow JSON.
+- [ ] 2.10 `GelBlotState` (`PluginState`) round-trip through the project manager. No v1 loader.
 
 ### Phase 3: the new workbench (behind a preview switch until parity)
 - [ ] 3.1 Thin `panel.py` and the start page (drop/open, *Open a sample blot*, recent workflows). A *Use the new workbench (preview)* preference via `populate_preferences`; the old wizard stays the default. **Try live:** open an image in the new shell.
 - [ ] 3.2 The bench layout:
-  - `BlotCanvas` on `ImageView` with layers for lanes, bands, saturation and selection.
+  - `BlotCanvas` on `ImageView` with layers for lanes, bands, saturation, exclusions and selection.
   - `LaneAxis` keeps the header, ruler, trace and strip aligned through zoom and pan.
   - The ruler shows px until a ladder is calibrated.
 - [ ] 3.3 Stage rail (SDK) and stage panel: instruction, primary action, `ParamsForm`, "Powered by" `CitationLabel`, issues with *Fix*.
-- [ ] 3.4 Images stage (single image for now): auto orientation, rotate/flip/invert, crop ROI, display contrast. Applying it re-runs lanes and bands with defaults.
-- [ ] 3.5 Lanes stage: auto-find; drag edges; split, merge and gap from the context menu; ← → selection.
+- [ ] 3.4 Images stage (single image for now): auto orientation, rotate/flip/invert, crop ROI, display contrast, an *exclude region* brush. Applying it re-runs lanes and bands with defaults.
+- [ ] 3.5 Lanes stage: auto-find, constrained by the plan's lane count when one is set; drag edges; split, merge and gap from the context menu; ← → selection.
 - [ ] 3.6 Loading-plan header:
   - Inline editing and spreadsheet paste.
   - Factor rows can be added or removed; a factor builder fills ± patterns.
-  - A lane-kind chip, and a CSV import/export of the plan.
+  - A lane-kind chip, a replicate column, and a CSV import/export of the plan.
 - [ ] 3.7 Bands stage:
   - The target column: click a band row, then *Name this target* (with MW).
   - The lane trace shows the profile, background and integration windows.
@@ -301,21 +348,28 @@ Every checkpoint ends with:
   - Ponceau normalisation (as an image role, landing in 4.5; the gate waits for it)
   - fold change
   - CSV/XLSX/PNG export
-  - loading v1 workflows
 
-  Then the new bench becomes the default and the old code is deleted:
+  It must also handle the user's own chemi and Ponceau images end to end. Then the new bench becomes the default and the old code is deleted:
   - `ui/steps/`, `setup_screen.py`, `results_widget.py`, `lane_profile_dialog.py`, `canvas_items.py` (as replaced)
   - `PonceauAnalyzer`, `ApplyScientificBandsAction`, `WesternBlotAnalyzer`
 
   Finally, lower the doctor baseline.
 
 ### Phase 4: several images per membrane
-- [ ] 4.1 Membrane rail: add images, assign roles, read exposure and channel from metadata (editable), thumbnails, saturated %.
-- [ ] 4.2 Registration to a reference image (`skimage.registration.phase_cross_correlation`; translation, then small rotation), a manual nudge, and a blend/flicker toggle to check the alignment.
-- [ ] 4.3 Multichannel files become one image per channel (LI-COR 700/800, Azure, iBright exports).
-- [ ] 4.4 Exposure advisor: suggest the longest unsaturated exposure per target. A target can be measured on a different exposure from the loading control.
-- [ ] 4.5 Total-protein normalisation from an image with the total-protein role, integrating the **whole lane** (fixes §2.5.4). Ponceau is now just this role.
-- [ ] 4.6 Readers: MD/Typhoon `.gel` (square-root encoded) via `tifffile`, if verified. Others export TIFF, so no proprietary parsers.
+- [ ] 4.1 Membrane rail: add images, assign roles, read exposure and channel from metadata (editable), thumbnails, saturated %, placement status.
+- [ ] 4.2 **Photo straightening:**
+  - Detect the membrane's four corners (or let the user drag them) and correct the perspective.
+  - Flatten the illumination and set a membrane ROI that excludes the paper or bench.
+- [ ] 4.3 **Placement:**
+  - Landmark pairs (click the same ladder band in both images, ≥2 pairs → similarity, ≥3 → affine), with mirror detection and a residual readout.
+  - Phase correlation for images with the same framing.
+  - A blend/flicker toggle to check the result, and a manual nudge.
+- [ ] 4.4 Coloured prestained ladders: find the ladder lane and its marker bands from colour, using `ladders.json` marker colours. These also become placement landmarks.
+- [ ] 4.5 Total-protein normalisation from an image with the total-protein role, integrating the **whole lane** of each placed lane (fixes §2.5.4). Ponceau is now just this role.
+- [ ] 4.6 Multichannel files become one image per channel (LI-COR 700/800, Azure, iBright exports).
+- [ ] 4.7 Exposure advisor: suggest the longest unsaturated exposure per target. A target can be measured on a different exposure from the loading control.
+- [ ] 4.8 Artifact QC: speckle and blotch detection inside lanes, with *Exclude these* as the fix.
+- [ ] 4.9 Readers: MD/Typhoon `.gel` (square-root encoded) via `tifffile`, if verified. Others export TIFF, so no proprietary parsers.
 
 ### Phase 5: quantification correctness (flip the Phase 0 xfails)
 - [ ] 5.1 Background methods: a true rolling ball (an opening; 1-D and 2-D via `skimage.restoration.rolling_ball`), lane-edge, linear, asymmetric least squares (§2.5.3).
@@ -323,30 +377,48 @@ Every checkpoint ends with:
 - [ ] 5.3 Normalisation per target: control-lane fold change uses the same target in the control lane (§2.5.5); loading factors per lane.
 - [ ] 5.4 A periodicity lane finder (autocorrelation of the column profile) that finds faint lanes. The measured lane width is smaller than the pitch, so edges are excluded (§2.5.7).
 - [ ] 5.5 Curved lanes: per-lane centreline from band positions, with band boxes that follow it.
-- [ ] 5.6 Citations registered and checked; the methods text and BibTeX are written with every export.
+- [ ] 5.6 Excluded regions are filled from the surrounding background before integration.
+- [ ] 5.7 Citations registered and checked; the methods text and BibTeX are written with every export.
 
 ### Phase 6: calibration and dynamic range
 - [ ] 6.1 Molecular weight:
-  - Ladder presets in `ladders.json`, with values taken from vendor documents and the source recorded.
+  - Ladder presets in `ladders.json`, with values and marker colours taken from vendor documents and the source recorded.
   - Automatic matching of ladder bands, a choice of fit model, and a residual plot.
   - Every band gets a MW, shown in kDa or bp.
-- [ ] 6.2 Standard curve from `standard` lanes with amounts. It gives the linear range and LOD/LOQ, and flags bands outside the range.
+- [ ] 6.2 Standard curve from `standard` lanes with amounts (linear and 4-parameter logistic). It gives the linear range and LOD/LOQ, and flags bands outside the range.
 - [ ] 6.3 `volume_2d` integrator: box or contour with local background, for smeared or tilted bands.
 
-### Phase 7: Experiment mode
+### Phase 7: Experiment mode and statistics ("the more the better")
 - [ ] 7.1 Experiment shelf; *Add membrane* copies the plan and targets from a template. A replicate number per membrane.
 - [ ] 7.2 Cross-blot scaling through a bridge sample on every blot, or per-blot control.
-- [ ] 7.3 SDK `contrib.experiment`:
-  - Condition/replicate grouping and summaries, promoted from CytoMetrics.
-  - Tests from `scipy.stats`: Welch t-test, one-way ANOVA with Dunnett or Tukey.
-  - The default test is chosen from the plan's factors, and the user can change it.
-  - Two-way ANOVA only if `statsmodels` (BSD-3) is accepted; see the open questions.
-- [ ] 7.4 Plots: replicate points plus mean ± SD/SEM on `LayeredMatplotlibCanvas`. Export of the tables and plots.
+- [ ] 7.3 SDK `contrib.stats` + `contrib.experiment` (generic; CytoMetrics adopts it for its condition summaries):
+  - **Descriptives:** n, mean, SD, SEM, 95% CI, CV%, median, IQR; geometric mean and its CI for ratios.
+  - **Assumption checks:** Shapiro–Wilk (normality), Levene and Brown–Forsythe (equal variance), Q–Q data. Each comes with a plain-language verdict.
+  - **Two groups:** Student and Welch t-tests, paired t-test, Mann–Whitney U, Wilcoxon signed-rank, one-sample t-test against 1 (fold change).
+  - **Three or more groups:** one-way ANOVA, Welch's ANOVA, Kruskal–Wallis, repeated-measures ANOVA, Friedman.
+  - **Post-hoc and multiplicity:**
+    - Tukey HSD, Dunnett (vs control), Games–Howell, Dunn.
+    - Pairwise tests with Bonferroni, Holm, Šidák or Benjamini–Hochberg (FDR) correction.
+  - **Factorial designs:** two- and n-way ANOVA with interactions (type II/III sums of squares).
+  - **Mixed models:** a linear mixed model with blot (membrane) as a random effect. This is the right model when replicates are spread across blots.
+  - **Effect sizes:** Cohen's d, Hedges' g, Glass's Δ, η², partial η², ω², rank-biserial r. Every comparison reports a difference with a CI.
+  - **Trend and response:** linear regression, linear trend across ordered groups, 4-parameter logistic fit (EC50/IC50 with CI).
+  - **Correlation:** Pearson and Spearman, between targets or against a covariate.
+  - **Outliers:** Grubbs and the IQR rule. Outliers are flagged and never removed automatically.
+  - **Power and sample size:** for t-tests and ANOVA, to plan the next experiment.
+- [ ] 7.4 Blot-specific statistics layer (`analysis/statistics.py`):
+  - Fold changes are analysed as log2 ratios, and results are shown back on the fold scale.
+  - Each replicate is normalised to the mean of its own controls, so control lanes keep their variance instead of being pinned to 1.
+  - Technical replicates (the same sample in several lanes) are averaged before testing, to guard against pseudoreplication.
+- [ ] 7.5 Stats view: pick the question; see the recommended test, the reason, and the assumption checks; switch to any other test.
+  - Results tables give exact p, adjusted p, CI and effect size.
+  - Plots show replicate points plus mean ± SD/SEM/CI with significance brackets, on `LayeredMatplotlibCanvas`.
+  - A written results paragraph goes into the report.
 
 ### Phase 8: Figure mode and reporting
 - [ ] 8.1 Figure composer: target strips cropped from the chosen image, the treatment matrix from the plan, MW labels, lane order and selection. Export to PNG/TIFF/SVG/PDF at a chosen DPI.
 - [ ] 8.2 Uncropped supplement generated with every figure, with crop boxes and ladder labels drawn on.
-- [ ] 8.3 Report bundle: tables, figure, supplement, methods text, BibTeX, SHA-256 of every raw image, every parameter, and the open QC issues.
+- [ ] 8.3 Report bundle: tables, figure, supplement, statistics with the methods text, BibTeX, SHA-256 of every raw image, every parameter, and the open QC issues.
 
 ### Phase 9: assays
 - [ ] 9.1 `AssayPreset` framework (data only) and assay choice on the start page, remembered per project.
@@ -354,10 +426,9 @@ Every checkpoint ends with:
 - [ ] 9.3 DNA/RNA gels: bp/nt ladders, mass-ladder quantification, 28S:18S ratio.
 - [ ] 9.4 Dot/slot blots: `GridGeometry`, with a grid plan editor in place of the lane header.
 - [ ] 9.5 EMSA (bound ÷ (bound + free)) and zymography (negative bands).
-- [ ] 9.6 New display name (see the open questions) and updated tags. The plugin id stays `western_blot`.
 
 ### Phase 10: learning and release
-- [ ] 10.1 Bundled sample blots and Academy courses (SDK academy): *Your first blot*, *Exposures and saturation*, *Normalising to total protein*, *Replicates and statistics*.
+- [ ] 10.1 Bundled sample blots and Academy courses (SDK academy): *Your first blot*, *Exposures and saturation*, *Normalising to total protein*, *Placing a membrane piece on its Ponceau*, *Replicates and statistics*.
 - [ ] 10.2 Rewrite the user guide and developer docs (architecture, stages, adding a stage method); mkdocs.
 - [ ] 10.3 Version 2.0.0 and leave beta.
 
@@ -369,30 +440,38 @@ Every checkpoint ends with:
 | Otsu threshold (current lane finder) | Otsu, *IEEE Trans. Syst. Man Cybern.* 1979 |
 | Asymmetric least squares baseline | Eilers & Boelens 2005 (technical report; no DOI, cite as such) |
 | Phase-correlation registration | Guizar-Sicairos et al., *Opt. Lett.* 2008 (the scikit-image implementation) |
+| Colour deconvolution | Ruifrok & Johnston, *Anal. Quant. Cytol. Histol.* 2001 |
 | Quantitative western blot practice | Taylor et al., *Mol. Biotechnol.* 2013; Pillai-Kastoori et al., *Anal. Biochem.* 2020 (total-protein normalisation) |
+| Statistics | Seabold & Perktold 2010 (statsmodels, SciPy proceedings); Dunnett, *JASA* 1955; Tukey 1949; Benjamini & Hochberg, *JRSS B* 1995; Holm, *Scand. J. Stat.* 1979; Games & Howell 1976; Dunn, *Technometrics* 1964 |
 | scikit-image / SciPy | van der Walt et al., *PeerJ* 2014; Virtanen et al., *Nat. Methods* 2020 |
 
 ## 9. Dependency license ledger
 
 | Dependency | Use | License | Status |
 |---|---|---|---|
-| scikit-image | rolling ball, registration, filters | BSD-3 | in use |
-| SciPy | peaks, curve fitting, stats | BSD-3 | in use |
+| scikit-image | rolling ball, registration, transforms, filters | BSD-3 | in use |
+| SciPy | peaks, curve fitting, most tests | BSD-3 | in use |
 | tifffile | TIFF, MD `.gel` | BSD-3 | via SDK |
 | pandas, NumPy, matplotlib | tables, charts | BSD-3 / BSD-3 / PSF-based | in use |
-| statsmodels | two-way ANOVA | BSD-3 | proposed; open question |
+| statsmodels | factorial ANOVA, mixed models, multiplicity, power | BSD-3 | accepted (user, 2026-10-23); verify at adoption |
+| scikit-posthocs | Dunn, Games–Howell | MIT | candidate; verify at adoption, else implement |
+| pingouin | — | GPL-3 | rejected |
 
 ## 10. Open questions for the user
 
-1. **Name.** Display name "Gel & Blot Analysis" (the id stays `western_blot`, so saved projects keep working)? Or something else?
-2. **Two-way ANOVA.** Is adding `statsmodels` worth it, or are one-way tests enough to start?
-3. **Real test images.** Can you provide a few of your own blots (chemi with several exposures, a fluorescent two-channel, a Ponceau) for `tests/data` and the sample blots? Synthetic blots cover accuracy, and real ones cover the readers and the UX.
-4. **v1 workflows.** Should old saved Western Blot workflows keep loading (plan: yes, through `migrate()`), or can they be dropped?
+1. How do the two real images relate? Is the chemi image a piece cut from the membrane in the Ponceau photo, which lanes does it cover, was it imaged mirrored, and which targets were probed? The answer becomes the end-to-end test case for placement.
+2. Which prestained ladder was used (the photo shows blue, pink and yellow-green markers)?
+3. Can the real images ever be published (as test data or a sample blot), or should they stay local for good?
 
 ## 11. Decision log
 
 - 2026-10-22: UI first, wrapping today's algorithms, then correctness fixes (user's call). The accuracy bugs are recorded as strict xfails in Phase 0 so they can't be forgotten.
 - 2026-10-22: one workbench with progressive disclosure, no beginner/expert modes (KISS).
 - 2026-10-22: Ponceau and every other extra image become **image roles** on one membrane, which removes the parallel Ponceau pipeline.
-- 2026-10-22: SDK additions limited to what CytoMetrics already needs too: `StageRail`, `Param`/`ParamsForm`, `ImageView.view_changed`, `contrib.experiment`.
+- 2026-10-22: SDK additions limited to what CytoMetrics also needs: `StageRail`, `Param`/`ParamsForm`, `ImageView.view_changed`, `contrib.stats`/`contrib.experiment`. The ≥2-plugins rule confirmed by the user.
 - 2026-10-22: the new UI ships behind a preview preference until the parity gate (3.10), then the old wizard is deleted in the same phase.
+- 2026-10-23: rename everything to Gel & Blot: id `gel_blot`, package, repo, project (user: no one else uses it). Done first, in Phase 0, so later work isn't renamed twice.
+- 2026-10-23: no v1 workflow migration (none exist).
+- 2026-10-23: statistics as broad as possible, so statsmodels is accepted. GPL statistics packages stay out.
+- 2026-10-23: the user's real images (one chemi PNG, one Ponceau phone photo) show membrane pieces, phone photos, coloured ladders and dust are normal inputs. Added photo straightening, landmark placement, colour signal conversion and artifact exclusion.
+- 2026-10-23: real images stay out of the public repo (`tests/data/private/`, gitignored) until the user approves publishing them.
