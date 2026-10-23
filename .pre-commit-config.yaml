@@ -27,6 +27,17 @@ repos:
         language: system
         pass_filenames: false
 
+      # ── 3b. SDK conventions ───────────────────────────────────────────────
+      # Fails only on findings above .karcytics-baseline.json, so known debt
+      # stays quiet while nothing new gets in. Lower the baseline after a
+      # clean-up with `uv run karcytics-sdk doctor . --update-baseline`.
+      - id: karcytics-doctor
+        name: Karcytics SDK Doctor
+        entry: uv run karcytics-sdk doctor . --baseline
+        language: system
+        pass_filenames: false
+        always_run: true
+
       # ── 4. Security audit ─────────────────────────────────────────────────
       - id: pip-audit
         name: Dependency Security Audit

@@ -40,7 +40,8 @@ dist/
 .idea/
 
 # Claude Code local settings (can contain machine-specific absolute paths)
-.claude/
+.claude/*
+!.claude/settings.json
 
 # Karcytics specific
 .plugin_venv/

@@ -152,6 +152,10 @@ jobs:
         run: uv run karcytics-sdk check-licenses
         shell: bash
 
+      - name: SDK doctor (nothing above the baseline)
+        run: uv run karcytics-sdk doctor . --baseline
+        shell: bash
+
   test:
     name: Tests (${{ matrix.os }})
     needs: [check_version, lint-and-audit]

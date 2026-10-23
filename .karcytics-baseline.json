@@ -1,0 +1,178 @@
+{
+  "version": 1,
+  "files": {
+    "src/karcytics_plugins/gel_blot/__init__.py": {
+      "KS310": 1,
+      "KS360": 2
+    },
+    "src/karcytics_plugins/gel_blot/analysis/actions/apply_scientific_bands.py": {
+      "KS302:ApplyScientificBandsAction.execute": 110
+    },
+    "src/karcytics_plugins/gel_blot/analysis/image_utils.py": {
+      "KS300": 688,
+      "KS302:auto_detect_inversion": 89,
+      "KS302:calculate_band_crop_region": 148,
+      "KS310": 22,
+      "KS360": 3
+    },
+    "src/karcytics_plugins/gel_blot/analysis/lane_detection.py": {
+      "KS302:detect_lanes_projection": 110,
+      "KS302:insert_gap_at": 105,
+      "KS302:split_lane_at": 83
+    },
+    "src/karcytics_plugins/gel_blot/analysis/peak_analysis.py": {
+      "KS300": 633,
+      "KS302:analyze_lane": 169,
+      "KS360": 1
+    },
+    "src/karcytics_plugins/gel_blot/analysis/ponceau.py": {
+      "KS250": 1,
+      "KS302:PonceauAnalyzer.get_loading_factors": 96,
+      "KS310": 1,
+      "KS360": 4
+    },
+    "src/karcytics_plugins/gel_blot/analysis/state.py": {
+      "KS343": 5,
+      "KS360": 2
+    },
+    "src/karcytics_plugins/gel_blot/analysis/western_blot.py": {
+      "KS250": 1,
+      "KS300": 1111,
+      "KS302:WesternBlotAnalyzer.add_manual_band": 88,
+      "KS302:WesternBlotAnalyzer.compute_densitometry": 201,
+      "KS302:WesternBlotAnalyzer.detect_bands": 166,
+      "KS302:WesternBlotAnalyzer.detect_bands_for_lane": 83,
+      "KS302:WesternBlotAnalyzer.preprocess": 102,
+      "KS310": 2,
+      "KS360": 3
+    },
+    "src/karcytics_plugins/gel_blot/ui/canvas_items.py": {
+      "KS240": 3,
+      "KS343": 1
+    },
+    "src/karcytics_plugins/gel_blot/ui/gel_blot_panel.py": {
+      "KS210": 1,
+      "KS220": 1,
+      "KS250": 1,
+      "KS300": 737,
+      "KS302:GelBlotPanel._on_start_analysis": 84,
+      "KS302:GelBlotPanel.load_state": 119,
+      "KS302:GelBlotPanel.load_workflow": 96,
+      "KS310": 1,
+      "KS342": 51,
+      "KS343": 7,
+      "KS360": 5
+    },
+    "src/karcytics_plugins/gel_blot/ui/image_canvas.py": {
+      "KS242": 1,
+      "KS302:ImageCanvas.add_lane_overlays": 112,
+      "KS342": 1
+    },
+    "src/karcytics_plugins/gel_blot/ui/lane_profile_dialog.py": {
+      "KS210": 2,
+      "KS243": 1,
+      "KS302:LaneProfileDialog._update_plot": 116,
+      "KS343": 4,
+      "KS360": 6
+    },
+    "src/karcytics_plugins/gel_blot/ui/results_widget.py": {
+      "KS210": 2,
+      "KS220": 3,
+      "KS240": 8,
+      "KS300": 912,
+      "KS302:DataTableDialog.__init__": 81,
+      "KS302:DensityChart.plot_densities": 91,
+      "KS302:ResultsWidget._setup_ui": 105,
+      "KS320": 1,
+      "KS342": 3,
+      "KS360": 8
+    },
+    "src/karcytics_plugins/gel_blot/ui/setup_screen.py": {
+      "KS210": 1,
+      "KS302:SetupScreen._setup_ui": 106,
+      "KS310": 1
+    },
+    "src/karcytics_plugins/gel_blot/ui/steps/base_bands_step.py": {
+      "KS210": 2,
+      "KS250": 1,
+      "KS320": 1,
+      "KS342": 1,
+      "KS343": 3,
+      "KS360": 3
+    },
+    "src/karcytics_plugins/gel_blot/ui/steps/base_lanes_step.py": {
+      "KS210": 3,
+      "KS250": 1,
+      "KS320": 2,
+      "KS342": 1,
+      "KS360": 3
+    },
+    "src/karcytics_plugins/gel_blot/ui/steps/base_load_step.py": {
+      "KS210": 12,
+      "KS250": 1,
+      "KS300": 639,
+      "KS301:BaseLoadStep": 36,
+      "KS302:BaseLoadStep.build_page": 184,
+      "KS320": 1,
+      "KS343": 1,
+      "KS360": 4
+    },
+    "src/karcytics_plugins/gel_blot/ui/steps/ponceau_bands.py": {
+      "KS210": 3,
+      "KS250": 1,
+      "KS320": 1,
+      "KS342": 2,
+      "KS343": 1,
+      "KS360": 6
+    },
+    "src/karcytics_plugins/gel_blot/ui/steps/ponceau_lanes.py": {
+      "KS210": 1,
+      "KS250": 1,
+      "KS342": 1,
+      "KS343": 1,
+      "KS360": 1
+    },
+    "src/karcytics_plugins/gel_blot/ui/steps/ponceau_load.py": {
+      "KS360": 1
+    },
+    "src/karcytics_plugins/gel_blot/ui/steps/wb_bands.py": {
+      "KS210": 7,
+      "KS250": 1,
+      "KS302:WBBandsStep._build_extra_ui": 110,
+      "KS342": 2,
+      "KS360": 2
+    },
+    "src/karcytics_plugins/gel_blot/ui/steps/wb_lanes.py": {
+      "KS210": 1,
+      "KS250": 1
+    },
+    "src/karcytics_plugins/gel_blot/ui/steps/wb_load.py": {
+      "KS342": 2,
+      "KS360": 3
+    },
+    "src/karcytics_plugins/gel_blot/ui/steps/wb_results.py": {
+      "KS210": 2,
+      "KS220": 3,
+      "KS243": 2,
+      "KS250": 1,
+      "KS302:WBResultsStep._compute_results": 168,
+      "KS302:WBResultsStep.build_page": 82,
+      "KS342": 9,
+      "KS343": 1,
+      "KS360": 1
+    },
+    "src/karcytics_plugins/gel_blot/ui_daemon.py": {
+      "KS310": 3,
+      "KS360": 6
+    },
+    "tests/ui/test_panel_loading.py": {
+      "KS371": 1
+    },
+    "tests/unit/analysis/test_image_utils.py": {
+      "KS371": 1
+    },
+    "tests/unit/analysis/test_lane_detection.py": {
+      "KS371": 1
+    }
+  }
+}
