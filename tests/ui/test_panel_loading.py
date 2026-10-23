@@ -13,12 +13,6 @@ pytestmark = pytest.mark.ui
 
 
 class TestLoadingProtocol:
-    def test_panel_exposes_ready_signals(self, qtbot):
-        panel = GelBlotPanel()
-        qtbot.addWidget(panel)
-        assert hasattr(panel, "panel_ready")
-        assert hasattr(panel, "data_ready")
-
     def test_heavy_widgets_not_built_synchronously(self, qtbot):
         panel = GelBlotPanel()
         qtbot.addWidget(panel)

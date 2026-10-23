@@ -77,11 +77,12 @@ timeout = 120
 timeout_method = "thread"
 markers = [
     "unit: unit tests (fast, headless)",
-    "functional: functional/integration tests",
+    "functional: end-to-end analysis and accuracy tests on synthetic blots (headless)",
     "slow: slow running tests",
     "edge_case: edge case tests",
     "ui: tests that require Qt/display",
-    "integration: integration tests",
+    "integration: tests that start the real UI daemon process",
+    "real_data: tests on the user's own images in tests/data/private/ (skipped when absent)",
 ]
 
 # ── Mypy ──────────────────────────────────────────────────────────────────────

@@ -54,8 +54,8 @@ repos:
 
       # ── 5. Unit tests (fast, headless — functional/UI tests run in CI) ────
       - id: pytest
-        name: Unit Test Suite
-        entry: uv run pytest tests/unit/ --tb=short -q
+        name: Unit + Functional Test Suite
+        entry: uv run pytest tests/unit/ tests/functional/ -m "not slow" --tb=short -q
         language: system
         pass_filenames: false
 

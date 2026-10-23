@@ -1,6 +1,6 @@
 # Plan: turn Western Blot into the Gel & Blot workbench
 
-**Status:** Phase 0 in progress (started 2026-10-23). Resume from the first unchecked checkpoint in [Phases and checkpoints](#7-phases-and-checkpoints).
+**Status:** Phase 0 done (2026-10-23); paused for the user's review before Phase 1. Resume from the first unchecked checkpoint in [Phases and checkpoints](#7-phases-and-checkpoints).
 
 **Commits:** everything goes directly on `main` in this repo, `Karcytics-SDK` and `Karcytics-Distribution`. The Hub (`Karcytics`) keeps its `develop` + `chore/*` branch flow. At least one commit per checkpoint group, conventional-commit messages. Other sessions may have uncommitted edits in these repos, so stage by path.
 
@@ -83,7 +83,7 @@ These are fixed in Phase 5. Phase 0 documents them as strict `xfail` accuracy te
 3. **The "rolling ball" is an erosion, not an opening.** A min-filter plus box blur sits below the true background, so every area is inflated.
 4. **Ponceau "Total lane" sums detected bands**, not the whole lane.
 5. **"Set control to 1.0" divides by the first row of the lowest lane**, whichever band that is.
-6. **Integration windows are ±FWHM**, so neighbouring bands overlap and share signal. Doublets aren't separated.
+6. **Close doublets merge into one band.** Bands closer than the minimum peak distance (10 px by default) are reported as a single band: a p44/p42-style doublet 8 px apart came back as one band holding both. (Measured 2026-10-23: at 12 px apart both bands are found and their ratio is right, so the ±FWHM windows themselves don't double-count.)
 7. **Lanes are straight full-height rectangles** with boundaries at the midpoints between centres, so lane edges and smiling gels are measured as-is.
 
 ### 2.6 What the user's own images show (2026-10-23)
@@ -107,13 +107,27 @@ What this means for the plan:
 2. **Phone photos are a real input.** They need membrane straightening (four-corner perspective correction), illumination flattening, a membrane ROI, and a stain-aware colour-to-signal conversion (colour deconvolution with a red-stain vector).
 3. **Prestained ladders are coloured**, so a colour photo can identify the ladder lane and its marker bands.
 4. **Artifacts are common.** The tool needs speckle and blotch detection as a QC check, and an *exclude region* brush whose pixels are filled from the surrounding background.
-5. **Two touching lanes defeat automatic lane finding.** The lane count from the loading plan should constrain the finder.
+5. **The lane finder fails on this image** (measured 2026-10-23). Asked for 3 lanes, it puts one in the empty left margin (centre 44 px) and merges the second sample lane with the ladder (centre 375 px). The real centres are about 152, 268 and 367 px. The lane count from the loading plan should constrain the finder, and the finder should look for lane-shaped signal rather than dark mass.
 
-### 2.7 Test gap
+### 2.7 Test gap (closed in Phase 0)
 - 11 test files.
 - No synthetic ground-truth blots, so no test checks that a number is *right*.
 - Three tests only check that something exists (KS371).
 - No functional or integration tiers.
+
+### 2.8 Accuracy of today's engine, measured (2026-10-23)
+
+| Scenario | Truth | Today's engine |
+|---|---|---|
+| Clean blot, fold change | 2, 3, 4 | 2.03, 3.04, 4.03 (within 1.3%) |
+| Same, display contrast α 1.6 / β −0.3 | 2, 3, 4 | 6.9, 13.5, 20.2 |
+| Same, background rising 40% of full scale top to bottom | 2, 3, 4 | 1.62, 2.24, 2.82 |
+| Saturated lane | fold 5.0, flagged | fold 4.16, nothing flagged |
+| Ponceau "total" loading ratio | 1.34–2.02 | 1.02–1.03 |
+| Second target in the control lane, "control = 1" | 1.0 | 0.40 |
+| Lane width (lanes 30 px wide, 56 px pitch) | ≤ 45 px | 56–76 px |
+
+Each row is a test in `tests/functional/` (the bugs as strict xfails).
 
 ## 3. Ground rules
 
@@ -282,18 +296,19 @@ Every checkpoint ends with:
 
 ### Phase 0: safety net, tooling and the rename
 - [x] 0.1 This plan; real images stored in `tests/data/private/` (gitignored).
-- [ ] 0.2 **Rename to Gel & Blot.**
+- [x] 0.2 **Rename to Gel & Blot.**
   - In this repo: package `karcytics_plugins.western_blot` → `karcytics_plugins.gel_blot`; `[project].name`, plugin `id`, `display_name`, `entry_point`, `tags`, `homepage`, description; `__plugin_id__`; class names (`WesternBlotPanel` → `GelBlotPanel`); CI release asset names; README, CLAUDE.md, docs, mkdocs. The signing hook regenerates `security.json`.
   - Distribution: `registry.json` key `gel_blot` and `repo_url` (the current URL is still the old `BioPro-western-blot`).
   - Hub (on a `chore/` branch from `develop`): ECOSYSTEM.md, README, CLAUDE.md, docs. Remove the hard-coded `"western_blot"` fallback in `hub_manager.py` rather than renaming it.
   - Website: module data and copy.
   - SDK: the doc and docstring mentions.
   - GitHub: rename the repo to `Karcytics-gel-blot` (GitHub redirects the old URL) and update the local remote. The local folder name is the user's to change.
-- [ ] 0.3 Doctor in pre-commit (`karcytics-sdk doctor --baseline`), a committed `.karcytics-baseline.json`, and the Claude Code hook (KS133, KS134).
-- [ ] 0.4 Test tiers and markers to match CytoMetrics and Flow: `tests/{unit,functional,integration,ui,fixtures,data}`, plus `functional`/`slow`/`ui`/`real_data` markers. Release CI gates on everything except `ui`.
-- [ ] 0.5 `tests/fixtures/synthetic_blot.py`: builds a blot from lanes × targets × known amounts. It has knobs for exposure gain, bit depth (8/12/16), detector saturation, smile, background gradient, speckle and noise. It returns the ground truth with the image, and also produces the bundled sample blot.
-- [ ] 0.6 Accuracy tests for the current engine on synthetic blots. Each bug in §2.5 is an `xfail(strict=True)` that Phase 5 must flip.
-- [ ] 0.7 Integration test that starts the real `ui_daemon` through `karcytics_sdk.testing.ui_daemon`; contract test via `testing.contract`. Replace the three existence-only tests (KS371). Smoke tests that load the two real images (skipped when absent).
+  - **Done:** plugin `a38fad3` + `255fbdc` (ledger re-signed; the pre-commit hooks had never been installed in this clone, so none had run); Hub `20f7d64` on `chore/rename-gel-blot`; Distribution `cf853f3`; SDK `daadcc3`; CellAtlas `8747179`; website links `21df065`; GitHub repo renamed. Kept on purpose: the legacy `WesternBlotAnalyzer` (deleted at 3.10), the CI signing identity "Karcytics Western Blot CI Pipeline" (inside a delegation certificate signed with the author key; re-issuing it is optional), "western blot" as the technique's name in docstrings and copy, history in other plans. Left for later: the website's module page and its slug (Phase 10, with new screenshots; `modules.ts` also had another session's uncommitted edits), Flow's one comment (Flow had another session's uncommitted work), the Hub's workflow list prettifying `gel_blot` as "Gel Blot" instead of using the display name.
+- [x] 0.3 Doctor in pre-commit (`karcytics-sdk doctor --baseline`), a committed `.karcytics-baseline.json`, and the Claude Code hook (KS133, KS134). **Done:** also in the release CI lint job. Baseline 301 warnings after 0.7.
+- [x] 0.4 Test tiers and markers to match CytoMetrics and Flow: `tests/{unit,functional,integration,ui,fixtures,data}`, plus `functional`/`slow`/`ui`/`real_data` markers. Release CI gates on everything except `ui`. **Done:** pre-commit runs `unit` + `functional`.
+- [x] 0.5 `tests/fixtures/synthetic_blot.py`: builds a blot from lanes × targets × known amounts. It has knobs for exposure gain, bit depth (8/12/16), detector saturation, smile, background gradient, speckle and noise. It returns the ground truth with the image, and also produces the bundled sample blot. **Done:** 13 tests check the truth against the rendered pixels.
+- [x] 0.6 Accuracy tests for the current engine on synthetic blots. Each bug in §2.5 is an `xfail(strict=True)` that Phase 5 must flip. **Done:** 2 passing + 7 strict xfails; results in §2.8.
+- [x] 0.7 Integration test that starts the real `ui_daemon` through `karcytics_sdk.testing.ui_daemon`; contract test via `testing.contract`. Replace the three existence-only tests (KS371). Smoke tests that load the two real images (skipped when absent). **Done:** the daemon test passes in under 4 s; real-image tests include one strict xfail for the lane finder (§2.6).
 
 ### Phase 1: SDK foundations (SDK repo first, then a version bump)
 - [ ] 1.1 `StageRail`: horizontal, clickable stages, each with a status (todo, busy, ok, warning, error), an icon plus colour, and a tooltip listing its issues. Themed, keyboard-reachable. Tests in the SDK. CytoMetrics replaces its `StepBar` on its own schedule (noted in its plan).
@@ -475,3 +490,5 @@ Every checkpoint ends with:
 - 2026-10-23: statistics as broad as possible, so statsmodels is accepted. GPL statistics packages stay out.
 - 2026-10-23: the user's real images (one chemi PNG, one Ponceau phone photo) show membrane pieces, phone photos, coloured ladders and dust are normal inputs. Added photo straightening, landmark placement, colour signal conversion and artifact exclusion.
 - 2026-10-23: real images stay out of the public repo (`tests/data/private/`, gitignored) until the user approves publishing them.
+- 2026-10-23: §2.5.6 restated after measuring: the ±FWHM windows don't double-count at realistic separations; the real failure is close doublets merging into one band.
+- 2026-10-23: pip-audit flagged pillow, urllib3 and certifi in the locked dependencies of this repo and the Hub; both locks moved to fixed versions. pytest 8.4.2 has an advisory fixed only in 9.x; it is dev-only and pinned `<9.0`, so the pin is left for a separate change.

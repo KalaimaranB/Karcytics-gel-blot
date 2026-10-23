@@ -68,11 +68,13 @@ class TestCreateEqualLanes:
 
 
 class TestDetectLanesProjection:
-    def test_returns_lane_list_for_banded_image(self, synthetic_blot_image):
+    def test_each_found_lane_holds_one_lane_of_bands(self, synthetic_blot_image):
+        # The fixture draws lane i's band across x = i*100+25 .. (i+1)*100-25.
         lanes = detect_lanes_projection(synthetic_blot_image, num_lanes=4)
-        assert isinstance(lanes, list)
-        for lane in lanes:
-            assert isinstance(lane, LaneROI)
+        assert [lane.index for lane in lanes] == [0, 1, 2, 3]
+        for i, lane in enumerate(lanes):
+            assert lane.x_start <= i * 100 + 25
+            assert lane.x_end >= (i + 1) * 100 - 25
 
     def test_blank_image_does_not_raise(self, blank_image):
         # No bands present — should degrade gracefully rather than crash.

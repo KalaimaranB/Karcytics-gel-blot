@@ -79,12 +79,10 @@ class TestAutoDetectInversion:
         image[30:70, 30:70] = 0.8  # Light bands in center
         assert auto_detect_inversion(image) is True
 
-    def test_uniform_image(self) -> None:
-        """Uniform image should not crash."""
+    def test_uniform_image_is_left_as_is(self) -> None:
+        """With no bands to judge by, the image is not inverted."""
         image = np.ones((100, 100), dtype=np.float64) * 0.5
-        # Should return some result without error
-        result = auto_detect_inversion(image)
-        assert isinstance(result, bool)
+        assert auto_detect_inversion(image) is False
 
 
 class TestInvertImage:

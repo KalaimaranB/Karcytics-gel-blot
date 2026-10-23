@@ -16,8 +16,30 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 _repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(_repo_root, "src"))
 
-import numpy as np  # noqa: E402
-import pytest  # noqa: E402
+from collections.abc import Callable  # noqa: E402 - after the sys.path setup above
+from pathlib import Path  # noqa: E402 - after the sys.path setup above
+
+import numpy as np  # noqa: E402 - after the sys.path setup above
+import pytest  # noqa: E402 - after the sys.path setup above
+
+PRIVATE_DATA = Path(_repo_root) / "tests" / "data" / "private"
+
+
+@pytest.fixture
+def real_image() -> Callable[[str], Path]:
+    """Return the path of one of the user's own images, or skip the test.
+
+    The images live in ``tests/data/private/``, which is gitignored because
+    the repo is public, so CI and other clones never have them.
+    """
+
+    def _get(name: str) -> Path:
+        path = PRIVATE_DATA / name
+        if not path.is_file():
+            pytest.skip(f"real image {name} is not in tests/data/private/")
+        return path
+
+    return _get
 
 
 @pytest.fixture

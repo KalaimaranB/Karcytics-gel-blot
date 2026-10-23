@@ -164,15 +164,6 @@
     "src/karcytics_plugins/gel_blot/ui_daemon.py": {
       "KS310": 3,
       "KS360": 6
-    },
-    "tests/ui/test_panel_loading.py": {
-      "KS371": 1
-    },
-    "tests/unit/analysis/test_image_utils.py": {
-      "KS371": 1
-    },
-    "tests/unit/analysis/test_lane_detection.py": {
-      "KS371": 1
     }
   }
 }

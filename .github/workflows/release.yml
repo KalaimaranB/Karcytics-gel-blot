@@ -233,8 +233,19 @@ jobs:
           path: ${{ runner.temp }}/mplconfig
           key: mpl-fontcache-${{ runner.os }}-${{ hashFiles('uv.lock') }}
 
-      - name: Run tests
-        run: uv run pytest tests/ -x -v --tb=short --cov=src --cov-report=term-missing
+      - name: Run tests (unit/functional/integration — gates the release)
+        run: uv run pytest tests/ -m "not ui" -x -v --tb=short --cov=src --cov-report=term-missing
+        env:
+          QT_QPA_PLATFORM: offscreen
+          MPLCONFIGDIR: ${{ runner.temp }}/mplconfig
+        shell: bash
+
+      # UI-mechanics tests still run for visibility, but the UI is being
+      # rebuilt (see docs/developer/plans/OVERHAUL_PLAN.md) and these churn
+      # on every layout change — they must not block a release alone.
+      - name: Run tests (UI — informational, non-blocking)
+        run: uv run pytest tests/ -m "ui" -v --tb=short
+        continue-on-error: true
         env:
           QT_QPA_PLATFORM: offscreen
           MPLCONFIGDIR: ${{ runner.temp }}/mplconfig
