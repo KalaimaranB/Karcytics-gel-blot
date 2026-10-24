@@ -77,9 +77,11 @@ class BandTable:
         traces: list[LaneTrace],
         integrator: Integrator,
         params: dict[str, Any],
+        ladder_lanes: frozenset[int] = frozenset(),
     ) -> BandTable:
+        """The table for `bands`; ladder marks are measured but never grouped into unnamed rows."""
         valid = [b for b in bands if 0 <= b.lane < len(traces)]
-        rows = band_rows(valid, targets)
+        rows = band_rows([b for b in valid if b.lane not in ladder_lanes], targets)
         records = []
         for band in sorted(valid, key=lambda b: (b.lane, b.position)):
             trace = traces[band.lane]

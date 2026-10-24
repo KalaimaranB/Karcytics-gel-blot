@@ -13,9 +13,8 @@ from typing import Any
 import pandas as pd
 
 from karcytics_plugins.gel_blot.analysis.ponceau import PonceauAnalyzer
+from karcytics_plugins.gel_blot.analysis.synthetic import BandKey, SyntheticBlot
 from karcytics_plugins.gel_blot.analysis.western_blot import WesternBlotAnalyzer
-
-from .synthetic_blot import BandKey, SyntheticBlot
 
 
 def quantify(

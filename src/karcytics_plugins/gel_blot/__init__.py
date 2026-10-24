@@ -13,11 +13,19 @@ __version__ = read_plugin_version(__file__, __plugin_id__)
 def get_panel_class() -> type:
     """Returns the main QWidget class that should be injected into the UI.
 
-    Standard Karcytics entry point.
+    Standard Karcytics entry point. The new workbench is a preview, chosen
+    in Preferences → Workbench, until it can do everything the wizard does.
     """
-    from .ui.gel_blot_panel import GelBlotPanel
+    # karcytics: allow KS360 - the panel modules import Qt; load them only when the Hub asks
+    from .ui.workbench.preferences import workbench_enabled
 
-    return GelBlotPanel
+    if workbench_enabled():
+        from .ui.workbench.panel import WorkbenchPanel  # karcytics: allow KS360 - as above
+
+        return WorkbenchPanel
+    from .ui.workbench.legacy import WizardPanel  # karcytics: allow KS360 - as above
+
+    return WizardPanel
 
 
 def cleanup() -> None:

@@ -42,6 +42,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -230,6 +231,10 @@ class GelBlotState(PluginState):
 
     version: int = 1
     membrane: dict = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> GelBlotState:
+        return cls(version=int(data.get("version", 1)), membrane=dict(data.get("membrane", {})))
 
     @classmethod
     def of(cls, membrane: Membrane) -> GelBlotState:

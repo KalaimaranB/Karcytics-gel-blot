@@ -213,6 +213,8 @@ def measure(image: BlotImage, entry: ImageEntry) -> Measured:
 
 #: Largest tilt looked for when straightening automatically, in degrees.
 _TILT_RANGE = 15.0
+#: Smaller automatic tilts are ignored, in degrees.
+_MIN_TILT = 1.0
 
 
 def auto_orientation(image: BlotImage, entry: ImageEntry) -> Orientation:
@@ -226,9 +228,10 @@ def auto_orientation(image: BlotImage, entry: ImageEntry) -> Orientation:
     ).apply(grey, fill=1.0 if dark else 0.0)
     dark_view = turned if dark else 1.0 - turned
     angle = auto_detect_rotation(dark_view, angle_range=_TILT_RANGE)
-    if abs(angle) >= _TILT_RANGE - 0.5:
+    if abs(angle) >= _TILT_RANGE - 0.5 or abs(angle) < _MIN_TILT:
         # The search's edge is where it lands when nothing is tilted (no clear
-        # peak), not a real tilt: leave the image straight.
+        # peak), and a fraction of a degree is within its error (a smiling gel
+        # reads as one): leave the image straight; the user can still turn it.
         angle = 0.0
     return Orientation(
         entry.orientation.quarter_turns,

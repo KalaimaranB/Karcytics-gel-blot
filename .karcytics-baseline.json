@@ -3,7 +3,7 @@
   "files": {
     "src/karcytics_plugins/gel_blot/__init__.py": {
       "KS310": 1,
-      "KS360": 2
+      "KS360": 1
     },
     "src/karcytics_plugins/gel_blot/analysis/actions/apply_scientific_bands.py": {
       "KS302:ApplyScientificBandsAction.execute": 110

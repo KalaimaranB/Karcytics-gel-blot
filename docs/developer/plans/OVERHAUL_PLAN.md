@@ -1,6 +1,6 @@
 # Plan: turn Western Blot into the Gel & Blot workbench
 
-**Status:** Phases 0–2 done (2026-10-23); Phase 3 under way (the user approved running Phases 1–3 without pausing between them, reporting at the end of Phase 3). Resume from the first unchecked checkpoint in [Phases and checkpoints](#7-phases-and-checkpoints).
+**Status:** Phases 0–3 done up to 3.9 (2026-10-23); waiting for the user's live test of the workbench preview. 3.10 (parity gate) waits on 4.5. Resume from the first unchecked checkpoint in [Phases and checkpoints](#7-phases-and-checkpoints).
 
 **Commits:** everything goes directly on `main` in this repo, `Karcytics-SDK` and `Karcytics-Distribution`. The Hub (`Karcytics`) keeps its `develop` + `chore/*` branch flow. At least one commit per checkpoint group, conventional-commit messages. Other sessions may have uncommitted edits in these repos, so stage by path.
 
@@ -184,6 +184,7 @@ The workbench has to be usable by someone who has never opened Karcytics, withou
 | Gesture | Action |
 |---|---|
 | Click | Select a lane, band or target. The selection is shared by the header, canvas, trace and results. |
+| Double-click in a lane | Add a band there (snapped to the nearest peak). |
 | Drag a dashed line | Move a lane edge. |
 | Right-click | Context menu for what's under the cursor (split or merge lanes, add a gap, delete a band, name a target, exclude a region). |
 | Shift + drag on a lane | Draw a manual integration window. |
@@ -341,24 +342,25 @@ Every checkpoint ends with:
 - [x] 2.10 `GelBlotState` (`PluginState`) round-trip through the project manager. No v1 loader.
 
 ### Phase 3: the new workbench (behind a preview switch until parity)
-- [ ] 3.1 Thin `panel.py` and the start page (drop/open, *Open a sample blot*, recent workflows). A *Use the new workbench (preview)* preference via `populate_preferences`; the old wizard stays the default. **Try live:** open an image in the new shell.
-- [ ] 3.2 The bench layout:
+- [x] 3.1 Thin `panel.py` and the start page (drop/open, *Open a sample blot*, recent workflows). A *Use the new workbench (preview)* preference via `populate_preferences`; the old wizard stays the default. **Try live:** open an image in the new shell.
+- [x] 3.2 The bench layout:
   - `BlotCanvas` on `ImageView` with layers for lanes, bands, saturation, exclusions and selection. It emits `view_changed` (the visible scene rect after zoom, pan, fit or resize) itself.
   - `LaneAxis` keeps the header, ruler, trace and strip aligned through zoom and pan.
   - The ruler shows px until a ladder is calibrated.
-- [ ] 3.3 Stage rail (SDK) and stage panel: instruction, primary action, `ParamsForm`, "Powered by" `CitationLabel`, issues with *Fix*.
-- [ ] 3.4 Images stage (single image for now): auto orientation, rotate/flip/invert, crop ROI, display contrast, an *exclude region* brush. Applying it re-runs lanes and bands with defaults.
-- [ ] 3.5 Lanes stage: auto-find, constrained by the plan's lane count when one is set; drag edges; split, merge and gap from the context menu; ← → selection.
-- [ ] 3.6 Loading-plan header:
+- [x] 3.3 Stage rail (SDK) and stage panel: instruction, primary action, `ParamsForm`, "Powered by" `CitationLabel`, issues with *Fix*.
+- [x] 3.4 Images stage (single image for now): auto orientation, rotate/flip/invert, crop ROI, display contrast, an *exclude region* brush. Applying it re-runs lanes and bands with defaults.
+- [x] 3.5 Lanes stage: auto-find, constrained by the plan's lane count when one is set; drag edges; split, merge and gap from the context menu; ← → selection.
+- [x] 3.6 Loading-plan header:
   - Inline editing and spreadsheet paste.
   - Factor rows can be added or removed; a factor builder fills ± patterns.
   - A lane-kind chip, a replicate column, and a CSV import/export of the plan.
-- [ ] 3.7 Bands stage:
+- [x] 3.7 Bands stage:
   - The target column: click a band row, then *Name this target* (with MW).
   - The lane trace shows the profile, background and integration windows.
   - Click to add a band, Shift+drag for a manual window, right-click to delete.
-- [ ] 3.8 Normalize stage and results: loading-control target, control lane, results strip with hatched saturated bars, readout, table view (`BioTableWidget`), CSV/XLSX export.
-- [ ] 3.9 Undo/redo everywhere, the **?** shortcut overlay, a status hint line, toasts, autosave via `setup_workflow_autosave`, save/load through the project manager.
+- [x] 3.8 Normalize stage and results: loading-control target, control lane, results strip with hatched saturated bars, readout, table view (`BioTableWidget`), CSV/XLSX export.
+- [x] 3.9 Undo/redo everywhere, the **?** shortcut overlay, a status hint line, toasts, autosave via `setup_workflow_autosave`, save/load through the project manager.
+- **Done (3.1–3.9):** `ui/workbench/` (`panel.py`, `start_page.py`, `bench_presenter.py`, `stage_panel.py`, `stage_controls.py`, `preferences.py`, `bench/`). Turned on in Preferences → Workbench (both panels offer it); `get_panel_class()` picks the panel. The sample blot is the synthetic generator, moved from `tests/fixtures/` into `analysis/synthetic.py` (one copy; the tests import it from there). Results export to CSV and XLSX (`openpyxl` added; the wizard's XLSX export had no writer installed). 14 UI tests drive the panel like a user. Not yet: exposure/channel per image (Phase 4), the **ruler in kDa** (Phase 6), the trace drawn with `LayeredMatplotlibCanvas` (a plain QPainter view follows the canvas rows more simply), the factor builder as one dialog (three prompts for now).
 - [ ] 3.10 **Parity gate.** Everything the old wizard does must work in the new bench:
   - invert, rotate, crop
   - lanes: auto, drag, split, merge, gap
@@ -473,6 +475,8 @@ Every checkpoint ends with:
 | pandas, NumPy, matplotlib | tables, charts | BSD-3 / BSD-3 / PSF-based | in use |
 | statsmodels | factorial ANOVA, mixed models, multiplicity, power | BSD-3 | accepted (user, 2026-10-23); verify at adoption |
 | scikit-posthocs | Dunn, Games–Howell | MIT | candidate; verify at adoption, else implement |
+| openpyxl | XLSX export | MIT | in use (3.8) |
+| tifffile | writing the sample blot | BSD-3 | in use (3.1); also via SDK |
 | pingouin | — | GPL-3 | rejected |
 
 ## 10. Open questions for the user
@@ -498,4 +502,7 @@ Every checkpoint ends with:
 - 2026-10-23: every planned SDK item checked against the other plugins' code, at the user's request. `ImageView.view_changed` dropped (no second user; kept in `BlotCanvas`). Added two things CytoMetrics already has and Gel & Blot would otherwise copy: `illumination()` (Phase 4) and the condition plot (Phase 7). Each moves into the SDK in the same change where CytoMetrics switches to it. The rule now reads "used by ≥2 plugins, or another plugin clearly can and should".
 - 2026-10-23 (Phase 2): the legacy tilt detector returns the edge of its search (±15°) when nothing is tilted; automatic straightening now ignores a result at the edge. It reads 7.25° on the user's chemi image, whose bands do slope; whether that is the right amount is for the Images stage (3.4) and Phase 5 to settle.
 - 2026-10-23 (Phase 2): manual bands follow their lane by position when lanes are split, merged or removed.
+- 2026-10-23 (Phase 3): adding a band is a double-click, not a click, so a click can always select a lane or band safely.
+- 2026-10-23 (Phase 3): ladder marks are measured but never grouped into unnamed target rows; the target column lists sample rows only.
+- 2026-10-23 (Phase 3): auto-straightening ignores tilts under 1° (a smiling gel reads as one).
 - 2026-10-23: the chemi image's third lane is the ladder after all (the user corrected an earlier message). From the course protocol: target phospho-ERK1/2, J774A.1 ± LPS, ChemiDoc MP, Kaleidoscope ladder. The Kaleidoscope becomes the first ladder preset (6.1), with its values and colours checked against Bio-Rad's own document.

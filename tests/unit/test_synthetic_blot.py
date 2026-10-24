@@ -3,7 +3,13 @@
 import numpy as np
 import pytest
 
-from tests.fixtures.synthetic_blot import Band, BlotSpec, make_blot, mw_to_y, smile_offset
+from karcytics_plugins.gel_blot.analysis.synthetic import (
+    Band,
+    BlotSpec,
+    make_blot,
+    mw_to_y,
+    smile_offset,
+)
 
 pytestmark = pytest.mark.unit
 

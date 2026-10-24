@@ -12,7 +12,7 @@ from karcytics_plugins.gel_blot.analysis.pipeline import Stage
 from karcytics_plugins.gel_blot.analysis.qc import Severity
 from karcytics_plugins.gel_blot.analysis.session import BlotSession
 from karcytics_plugins.gel_blot.analysis.state import GelBlotState
-from tests.fixtures.synthetic_blot import Band, BlotSpec, make_blot, mw_to_y
+from karcytics_plugins.gel_blot.analysis.synthetic import Band, BlotSpec, make_blot, mw_to_y
 
 pytestmark = pytest.mark.functional
 

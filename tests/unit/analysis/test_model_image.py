@@ -11,7 +11,7 @@ from karcytics_plugins.gel_blot.analysis.model.image import (
     measure,
 )
 from karcytics_plugins.gel_blot.analysis.model.signal import pick_channel, to_grey
-from tests.fixtures.synthetic_blot import Band, BlotSpec, make_blot
+from karcytics_plugins.gel_blot.analysis.synthetic import Band, BlotSpec, make_blot
 
 pytestmark = pytest.mark.unit
 

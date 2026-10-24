@@ -8,8 +8,8 @@ turns the stale marker into a failure so it can't be forgotten.
 
 import pytest
 
+from karcytics_plugins.gel_blot.analysis.synthetic import Band, BlotSpec, make_blot
 from tests.fixtures.engine import ponceau_factors, quantify, row_for
-from tests.fixtures.synthetic_blot import Band, BlotSpec, make_blot
 
 pytestmark = pytest.mark.functional
 

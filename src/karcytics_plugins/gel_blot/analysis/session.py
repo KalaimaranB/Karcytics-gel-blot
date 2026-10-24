@@ -28,7 +28,7 @@ from .commands import BandCommands, ImageCommands, LaneCommands
 from .derive import REGISTRIES, Derivations, ImageLoader, method_of
 from .model.image import BlotImage, ImageEntry, Measured, auto_orientation
 from .model.membrane import Membrane, Normalization, StageChoice
-from .model.plan import LoadingPlan
+from .model.plan import LaneKind, LoadingPlan
 from .pipeline import FAMILY_STAGE, Stage
 from .qc import Issue, QCContext, Severity, run_checks
 from .quantify import BandTable, LaneTrace
@@ -87,15 +87,35 @@ class BlotSession:
             self._show(snapshot)
         return snapshot is not None
 
-    def open_image(self, path: str | Path) -> None:
-        """Start a new membrane from `path`: orient it, then find lanes and bands. Clears undo."""
+    def restore(self, snapshot: Membrane) -> None:
+        """Show `snapshot` without touching the history (for an undo driven from outside)."""
+        self._show(snapshot)
+
+    def open_image(
+        self,
+        path: str | Path,
+        plan: LoadingPlan | None = None,
+        choices: dict[str, tuple[str, dict[str, Any]]] | None = None,
+    ) -> None:
+        """Start a new membrane from `path`: orient it, find lanes and bands. Clears undo.
+
+        `plan` is the loading plan to start with; `choices` the user's
+        preferred method and parameters per family (their saved defaults).
+        """
         path = str(path)
         self._derive.clear()
         entry = ImageEntry(path=path)
         image = self._derive.image(Membrane(images=(entry,)))
         assert image is not None  # the membrane has an image
         entry = replace(entry, orientation=auto_orientation(image, entry))
-        m = self._derive.after_change(Membrane(images=(entry,)), Stage.IMAGES)
+        start = Membrane(images=(entry,), plan=plan or LoadingPlan())
+        for family, (method, params) in (choices or {}).items():
+            if family in REGISTRIES:
+                registry = REGISTRIES[family]
+                start = start.with_choice(
+                    family, StageChoice.of(registry.get(method).id, registry.params(method, params))
+                )
+        m = self._derive.after_change(start, Stage.IMAGES)
         self.history.reset(m, clean=False)
         self._show(m)
 
@@ -156,7 +176,8 @@ class BlotSession:
     def band_table(self) -> BandTable:
         integrator, params = self.method("integrate")
         m = self._membrane
-        return BandTable.build(m.bands, m.targets, self.traces(), integrator, params)
+        ladders = frozenset(m.plan.indices(LaneKind.LADDER))
+        return BandTable.build(m.bands, m.targets, self.traces(), integrator, params, ladders)
 
     def results(self) -> ResultTable:
         normalizer, params = self.method("normalize")

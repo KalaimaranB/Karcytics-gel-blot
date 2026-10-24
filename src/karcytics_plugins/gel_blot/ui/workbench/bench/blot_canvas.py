@@ -1,0 +1,279 @@
+"""BlotCanvas: the blot with its lanes, bands, saturation and selection drawn over it.
+
+Built on the SDK's ``ImageView`` (zoom, pan, fit, empty state, file drop,
+layers). It turns mouse gestures into intentions (``edge_moved``,
+``band_requested``, ``window_drawn``, ``rect_drawn``,
+``context_requested``) and never edits anything itself; the panel passes
+them to the session. ``view_changed`` fires after any zoom, pan or resize,
+so views aligned with the canvas can follow it.
+"""
+
+from __future__ import annotations
+
+from enum import Enum
+
+import numpy as np
+from karcytics_sdk.plugin import ImageView
+from karcytics_sdk.plugin.theme_fallback import Colors
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QImage, QPen, QPixmap
+from PySide6.QtWidgets import (
+    QGraphicsLineItem,
+    QGraphicsPixmapItem,
+    QGraphicsRectItem,
+    QGraphicsSimpleTextItem,
+)
+
+from ....analysis.model.bands import Band
+from ....analysis.model.geometry import LaneGeometry, Rect
+
+#: How close (screen px) the pointer must be to a lane edge to grab it.
+EDGE_GRAB_PX = 5
+
+
+class Tool(Enum):
+    """What a plain left-drag does."""
+
+    SELECT = "select"
+    CROP = "crop"
+    EXCLUDE = "exclude"
+
+
+def _pen(color: str, width: float = 1.5, style: Qt.PenStyle = Qt.PenStyle.SolidLine) -> QPen:
+    pen = QPen(QColor(color), width, style)
+    pen.setCosmetic(True)  # the same thickness at every zoom
+    return pen
+
+
+class BlotCanvas(ImageView):
+    view_changed = Signal()
+    hovered = Signal(float, float)  # image x, y
+    lane_clicked = Signal(int, float)  # lane (−1 outside lanes), image y
+    band_requested = Signal(int, float)  # double-click in a lane: add a band near this row
+    window_drawn = Signal(int, float, float)  # Shift+drag in a lane: integrate exactly these rows
+    rect_drawn = Signal(object, object)  # Tool, Rect
+    edge_moved = Signal(int, str, float)  # lane, "left"/"right", new x
+    context_requested = Signal(float, float, QPoint)  # image x, y, global position
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setMouseTracking(True)
+        self._lanes = LaneGeometry()
+        self._tool = Tool.SELECT
+        self._edges_editable = False
+        self._drag_edge: tuple[int, str] | None = None
+        self._drag_start: QPointF | None = None
+        self._drag_item: QGraphicsLineItem | QGraphicsRectItem | None = None
+        self._overlay_item: QGraphicsPixmapItem | None = None
+        for bar in (self.horizontalScrollBar(), self.verticalScrollBar()):
+            bar.valueChanged.connect(self.view_changed)
+        self.zoom_changed.connect(self.view_changed)
+        self.image_loaded.connect(self.view_changed)
+        self.set_empty_state(
+            "Drop a blot image here",
+            button_text="Open image…",
+            hint="TIFF, PNG or JPEG. A raw 16-bit export from the imager measures best.",
+        )
+        self.accept_dropped_files((".tif", ".tiff", ".png", ".jpg", ".jpeg", ".bmp"))
+
+    # ── Modes ────────────────────────────────────────────────────────────
+
+    def set_tool(self, tool: Tool) -> None:
+        self._tool = tool
+        self.viewport().setCursor(
+            Qt.CursorShape.CrossCursor if tool != Tool.SELECT else Qt.CursorShape.ArrowCursor
+        )
+
+    def set_edges_editable(self, editable: bool) -> None:
+        self._edges_editable = editable
+
+    # ── Drawing ──────────────────────────────────────────────────────────
+
+    def show_image(self, display: np.ndarray, saturated: np.ndarray, keep_view: bool) -> None:
+        """Show `display` (grey, 0–1) with the clipped pixels of `saturated` tinted."""
+        self.set_array(display, keep_view=keep_view)
+        self._show_saturation(saturated)
+        self.view_changed.emit()
+
+    def _show_saturation(self, saturated: np.ndarray) -> None:
+        self.clear_layer("saturation")
+        if not saturated.any():
+            return
+        color = QColor(Colors.ACCENT_DANGER)
+        rgba = np.zeros((*saturated.shape, 4), np.uint8)
+        rgba[saturated] = (color.red(), color.green(), color.blue(), 170)
+        h, w = saturated.shape
+        image = QImage(rgba.data, w, h, 4 * w, QImage.Format.Format_RGBA8888).copy()
+        self.add_to_layer("saturation", QGraphicsPixmapItem(QPixmap.fromImage(image)))
+        self.layer("saturation", z=3)
+
+    def show_lanes(self, lanes: LaneGeometry, selected: int | None) -> None:
+        self._lanes = lanes
+        self.clear_layer("lanes")
+        self.layer("lanes", z=4)
+        edge = _pen(Colors.ACCENT_PRIMARY, 1.5, Qt.PenStyle.DashLine)
+        for i, lane in enumerate(lanes.lanes):
+            if i == selected:
+                box = QGraphicsRectItem(
+                    QRectF(lane.left, lanes.top, lane.width, lanes.bottom - lanes.top)
+                )
+                box.setPen(QPen(Qt.PenStyle.NoPen))
+                fill = QColor(Colors.ACCENT_PRIMARY)
+                fill.setAlpha(40)
+                box.setBrush(QBrush(fill))
+                self.add_to_layer("lanes", box)
+            for x in (lane.left, lane.right):
+                line = QGraphicsLineItem(x, lanes.top, x, lanes.bottom)
+                line.setPen(edge)
+                self.add_to_layer("lanes", line)
+            label = QGraphicsSimpleTextItem(str(i + 1))
+            label.setBrush(QBrush(QColor(Colors.ACCENT_PRIMARY)))
+            label.setFlag(QGraphicsSimpleTextItem.GraphicsItemFlag.ItemIgnoresTransformations)
+            label.setPos(lane.centre - 3, lanes.top + 2)
+            self.add_to_layer("lanes", label)
+
+    def show_bands(
+        self, bands: tuple[Band, ...], lanes: LaneGeometry, selected: Band | None
+    ) -> None:
+        self.clear_layer("bands")
+        self.layer("bands", z=5)
+        for band in bands:
+            if not 0 <= band.lane < len(lanes):
+                continue
+            lane = lanes.lanes[band.lane]
+            color = Colors.ACCENT_WARNING if band.manual else Colors.ACCENT_SUCCESS
+            box = QGraphicsRectItem(
+                QRectF(lane.left + 2, band.top, lane.width - 4, band.bottom - band.top)
+            )
+            box.setPen(_pen(color, 2.5 if band == selected else 1.2))
+            self.add_to_layer("bands", box)
+
+    def show_regions(self, crop: Rect | None, exclusions: tuple[Rect, ...]) -> None:
+        self.clear_layer("regions")
+        self.layer("regions", z=6)
+        if crop is not None:
+            box = QGraphicsRectItem(QRectF(crop.x, crop.y, crop.width, crop.height))
+            box.setPen(_pen(Colors.FG_PRIMARY, 1.5, Qt.PenStyle.DotLine))
+            self.add_to_layer("regions", box)
+        for rect in exclusions:
+            box = QGraphicsRectItem(QRectF(rect.x, rect.y, rect.width, rect.height))
+            box.setPen(_pen(Colors.ACCENT_DANGER, 1.5))
+            box.setBrush(QBrush(QColor(Colors.ACCENT_DANGER), Qt.BrushStyle.BDiagPattern))
+            self.add_to_layer("regions", box)
+
+    # ── Mouse ────────────────────────────────────────────────────────────
+
+    def _edge_near(self, scene: QPointF) -> tuple[int, str] | None:
+        reach = EDGE_GRAB_PX / max(self.transform().m11(), 1e-6)
+        for i, lane in enumerate(self._lanes.lanes):
+            for side, x in (("left", lane.left), ("right", lane.right)):
+                if (
+                    abs(scene.x() - x) <= reach
+                    and self._lanes.top <= scene.y() <= self._lanes.bottom
+                ):
+                    return i, side
+        return None
+
+    def _is_shift(self, event) -> bool:
+        return bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+
+    def mousePressEvent(self, event) -> None:
+        if (
+            event.button() != Qt.MouseButton.LeftButton
+            or self._is_pan_press(event)
+            or not self.has_image
+        ):
+            super().mousePressEvent(event)
+            return
+        scene = self.mapToScene(event.position().toPoint())
+        edge = self._edge_near(scene) if self._edges_editable else None
+        if edge is not None:
+            self._drag_edge = edge
+            self._drag_item = QGraphicsLineItem(
+                scene.x(), self._lanes.top, scene.x(), self._lanes.bottom
+            )
+            self._drag_item.setPen(_pen(Colors.ACCENT_WARNING, 2))
+        elif self._tool != Tool.SELECT or self._is_shift(event):
+            self._drag_item = QGraphicsRectItem(QRectF(scene, scene))
+            self._drag_item.setPen(_pen(Colors.ACCENT_WARNING, 1.5, Qt.PenStyle.DashLine))
+        else:
+            lane = self._lanes.lane_at(scene.x())
+            self.lane_clicked.emit(-1 if lane is None else lane, scene.y())
+            event.accept()
+            return
+        self._drag_start = scene
+        self.scene().addItem(self._drag_item)
+        event.accept()
+
+    def mouseMoveEvent(self, event) -> None:
+        scene = self.mapToScene(event.position().toPoint())
+        if self._drag_item is None:
+            if self.has_image:
+                self.hovered.emit(scene.x(), scene.y())
+                near = self._edges_editable and self._edge_near(scene) is not None
+                self.viewport().setCursor(
+                    Qt.CursorShape.SplitHCursor if near else self._idle_cursor()
+                )
+            super().mouseMoveEvent(event)
+            return
+        if isinstance(self._drag_item, QGraphicsLineItem):
+            self._drag_item.setLine(scene.x(), self._lanes.top, scene.x(), self._lanes.bottom)
+        elif self._drag_start is not None:
+            self._drag_item.setRect(QRectF(self._drag_start, scene).normalized())
+        event.accept()
+
+    def _idle_cursor(self) -> Qt.CursorShape:
+        return (
+            Qt.CursorShape.CrossCursor if self._tool != Tool.SELECT else Qt.CursorShape.ArrowCursor
+        )
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._drag_item is None or event.button() != Qt.MouseButton.LeftButton:
+            super().mouseReleaseEvent(event)
+            return
+        scene = self.mapToScene(event.position().toPoint())
+        item, self._drag_item = self._drag_item, None
+        self.scene().removeItem(item)
+        if self._drag_edge is not None:
+            lane, side = self._drag_edge
+            self._drag_edge = None
+            self.edge_moved.emit(lane, side, scene.x())
+        elif self._drag_start is not None:
+            rect = QRectF(self._drag_start, scene).normalized()
+            if rect.width() >= 2 and rect.height() >= 2:
+                self._emit_rect(rect)
+        self._drag_start = None
+        event.accept()
+
+    def _emit_rect(self, rect: QRectF) -> None:
+        if self._tool == Tool.SELECT:  # Shift+drag: a band window in the lane under its centre
+            lane = self._lanes.lane_at(rect.center().x())
+            if lane is not None:
+                self.window_drawn.emit(lane, rect.top(), rect.bottom())
+            return
+        box = Rect(int(rect.left()), int(rect.top()), int(rect.width()), int(rect.height()))
+        self.rect_drawn.emit(self._tool, box)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.has_image:
+            scene = self.mapToScene(event.position().toPoint())
+            lane = self._lanes.lane_at(scene.x())
+            if lane is not None:
+                self.band_requested.emit(lane, scene.y())
+                event.accept()
+                return
+        super().mouseDoubleClickEvent(event)
+
+    def contextMenuEvent(self, event) -> None:
+        if self.has_image:
+            scene = self.mapToScene(event.pos())
+            self.context_requested.emit(scene.x(), scene.y(), event.globalPos())
+            event.accept()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.view_changed.emit()
+
+    def fit_to_view(self) -> None:
+        super().fit_to_view()
+        self.view_changed.emit()

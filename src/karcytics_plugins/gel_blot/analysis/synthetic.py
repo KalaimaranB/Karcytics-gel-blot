@@ -1,6 +1,8 @@
-"""Synthetic blots with a known amount in every band.
+"""Synthetic blots with a known amount in every band, and the bundled sample blot.
 
-Accuracy tests need ground truth, which real images can't give. A blot is
+Accuracy tests need ground truth, which real images can't give, and a
+first-time user needs a blot to explore before trusting their own data:
+both come from here. A blot is
 described by a :class:`BlotSpec` (lanes, bands with molecular weights and
 amounts, and how the imager behaves) and :func:`make_blot` renders it the
 way a detector would: signal on a background, scaled by the exposure,
@@ -112,94 +114,141 @@ def smile_offset(spec: BlotSpec, lane: int) -> float:
     return -spec.smile_px * ((lane - centre) / centre) ** 2
 
 
-def make_blot(spec: BlotSpec) -> SyntheticBlot:
-    """Render `spec` as a detector would and return the image with its truth."""
-    if spec.bit_depth not in {8, 12, 16}:
-        raise ValueError(f"bit_depth must be 8, 12 or 16, not {spec.bit_depth}")
-    full = 2**spec.bit_depth - 1
-    width = 2 * spec.margin_px + spec.n_lanes * spec.lane_pitch_px
-    height = spec.height_px
-    ys = np.arange(height, dtype=np.float64)
-    xs = np.arange(width, dtype=np.float64)
+@dataclass
+class _LaneRows:
+    """Signal down each lane (fraction of full scale at gain 1) and each band's truth."""
 
+    rows: NDArray[np.float64]
+    band_y: dict[BandKey, float]
+    true_area: dict[BandKey, float]
+    band_rows: dict[BandKey, NDArray[np.float64]]
+
+
+def _lane_rows(spec: BlotSpec, ys: NDArray[np.float64], full: int) -> _LaneRows:
     bands = list(spec.bands)
     if spec.ladder_lane is not None:
         bands += [
             Band(spec.ladder_lane, f"ladder_{mw:g}", mw, spec.ladder_amount, 1.8)
             for mw in spec.ladder_kda
         ]
-
-    centres = [spec.margin_px + (i + 0.5) * spec.lane_pitch_px for i in range(spec.n_lanes)]
-    lane_rows = np.zeros(
-        (spec.n_lanes, height)
-    )  # signal down each lane, fraction of full scale at gain 1
-    band_y: dict[BandKey, float] = {}
-    true_area: dict[BandKey, float] = {}
-    band_rows: dict[BandKey, NDArray[np.float64]] = {}
+    out = _LaneRows(np.zeros((spec.n_lanes, len(ys))), {}, {}, {})
     for band in bands:
         key = (band.lane, band.target)
-        if key in band_y:
+        if key in out.band_y:
             raise ValueError(f"two bands share lane {band.lane} and target {band.target!r}")
         y = mw_to_y(spec, band.mw_kda) + smile_offset(spec, band.lane)
         rows = band.amount * np.exp(-((ys - y) ** 2) / (2 * band.sigma_px**2))
-        lane_rows[band.lane] += rows
-        band_y[key] = y
-        band_rows[key] = rows
-        true_area[key] = (
+        out.rows[band.lane] += rows
+        out.band_y[key] = y
+        out.band_rows[key] = rows
+        out.true_area[key] = (
             band.amount * spec.exposure_gain * full * band.sigma_px * math.sqrt(2 * math.pi)
         )
-
     for lane, level in enumerate(spec.smear):
         if level:
             y0 = mw_to_y(spec, spec.mw_range_kda[0]) + smile_offset(spec, lane)
             y1 = mw_to_y(spec, spec.mw_range_kda[1]) + smile_offset(spec, lane)
             ramp_up = 1 / (1 + np.exp(-(ys - y0) / 3.0))
             ramp_down = 1 / (1 + np.exp((ys - y1) / 3.0))
-            lane_rows[lane] += level * ramp_up * ramp_down
+            out.rows[lane] += level * ramp_up * ramp_down
+    return out
 
+
+def _dust(
+    spec: BlotSpec, rng: np.random.Generator, ys: NDArray[np.float64], xs: NDArray[np.float64]
+) -> NDArray[np.bool_]:
+    mask = np.zeros((len(ys), len(xs)), dtype=bool)
+    for _ in range(spec.speckles):
+        cy, cx, r = rng.integers(0, len(ys)), rng.integers(0, len(xs)), rng.integers(1, 4)
+        mask |= (ys[:, None] - cy) ** 2 + (xs[None, :] - cx) ** 2 <= r**2
+    return mask
+
+
+def make_blot(spec: BlotSpec) -> SyntheticBlot:
+    """Render `spec` as a detector would and return the image with its truth."""
+    if spec.bit_depth not in {8, 12, 16}:
+        raise ValueError(f"bit_depth must be 8, 12 or 16, not {spec.bit_depth}")
+    full = 2**spec.bit_depth - 1
+    ys = np.arange(spec.height_px, dtype=np.float64)
+    xs = np.arange(2 * spec.margin_px + spec.n_lanes * spec.lane_pitch_px, dtype=np.float64)
+    lanes = _lane_rows(spec, ys, full)
+
+    centres = [spec.margin_px + (i + 0.5) * spec.lane_pitch_px for i in range(spec.n_lanes)]
     across = np.stack(
         [1 / (1 + np.exp((np.abs(xs - c) - spec.lane_width_px / 2) / 1.0)) for c in centres]
     )
-    signal = spec.exposure_gain * full * (lane_rows.T @ across)  # (height, width) in counts
-    background = full * (spec.background + spec.background_slope * ys / max(height - 1, 1))
+    signal = spec.exposure_gain * full * (lanes.rows.T @ across)  # (height, width) in counts
+    background = full * (spec.background + spec.background_slope * ys / max(len(ys) - 1, 1))
     counts = signal + background[:, None]
-
     rng = np.random.default_rng(spec.seed)
     if spec.noise:
         counts = counts + rng.normal(0.0, spec.noise * full, counts.shape)
 
     # A band is saturated when the noiseless counts at its lane's centre reach
     # full scale anywhere the band itself contributes (above 5% of its peak).
-    centre_counts = spec.exposure_gain * full * lane_rows + background  # (lanes, height)
+    centre_counts = spec.exposure_gain * full * lanes.rows + background  # (lanes, height)
     saturated = frozenset(
         key
-        for key, rows in band_rows.items()
+        for key, rows in lanes.band_rows.items()
         if np.any(centre_counts[key[0]][rows > 0.05 * rows.max()] >= full)
     )
-    lane_total = {
-        lane: float(spec.exposure_gain * full * lane_rows[lane].sum())
-        for lane in range(spec.n_lanes)
-    }
 
     counts = np.rint(np.clip(counts, 0, full))  # a detector reports whole counts
-    speckle_mask = np.zeros((height, width), dtype=bool)
-    for _ in range(spec.speckles):
-        cy, cx, r = rng.integers(0, height), rng.integers(0, width), rng.integers(1, 4)
-        speckle_mask |= (ys[:, None] - cy) ** 2 + (xs[None, :] - cx) ** 2 <= r**2
+    speckle_mask = _dust(spec, rng, ys, xs)
     counts[speckle_mask] = full  # dust reads as the strongest possible signal
-
     shown = full - counts if spec.dark_bands else counts
     dtype = np.uint8 if spec.bit_depth == 8 else np.uint16  # noqa: PLR2004 - the 8-bit case
-    image = shown.astype(dtype)
 
     return SyntheticBlot(
         spec=spec,
-        image=image,
+        image=shown.astype(dtype),
         full_scale=full,
         lane_centres=centres,
-        band_y=band_y,
-        true_area=true_area,
+        band_y=lanes.band_y,
+        true_area=lanes.true_area,
         saturated=saturated,
-        lane_total=lane_total,
+        lane_total={
+            lane: float(spec.exposure_gain * full * lanes.rows[lane].sum())
+            for lane in range(spec.n_lanes)
+        },
         speckle_mask=speckle_mask,
     )
+
+
+#: The sample blot's lanes: the ladder, then control and treated in triplicate.
+SAMPLE_LANES = ("Ladder", "Ctrl 1", "LPS 1", "Ctrl 2", "LPS 2", "Ctrl 3", "LPS 3")
+_SAMPLE_TARGET = (0.12, 0.31, 0.13, 0.35, 0.11, 0.29)  # p-AKT (60 kDa), lanes 2–7
+_SAMPLE_LOADING = (0.35, 0.32, 0.38, 0.35, 0.33, 0.37)  # GAPDH (37 kDa), slightly uneven loading
+
+
+def sample_spec() -> BlotSpec:
+    """A typical chemiluminescence blot: a ladder, ± treatment in triplicate, a target and GAPDH."""
+    bands = [Band(lane, "p-AKT", 60, a) for lane, a in enumerate(_SAMPLE_TARGET, start=1)]
+    bands += [Band(lane, "GAPDH", 37, a, 2.8) for lane, a in enumerate(_SAMPLE_LOADING, start=1)]
+    return BlotSpec(
+        n_lanes=len(SAMPLE_LANES),
+        bands=tuple(bands),
+        ladder_lane=0,
+        noise=0.004,
+        background_slope=0.04,
+        smile_px=2.0,
+        speckles=3,
+        seed=7,
+    )
+
+
+def sample_plan_rows() -> list[list[str]]:
+    """The sample blot's loading plan as a table (a header, then a row per lane)."""
+    rows = [["Name", "Kind", "LPS", "Replicate"]]
+    for i, name in enumerate(SAMPLE_LANES):
+        if i == 0:
+            rows.append([name, "ladder", "", ""])
+        else:
+            rows.append([name, "sample", "+" if name.startswith("LPS") else "−", name[-1]])
+    return rows
+
+
+def write_sample(folder: Path) -> Path:
+    """Write the sample blot as a 16-bit TIFF in `folder` and return its path."""
+    folder.mkdir(parents=True, exist_ok=True)
+    return make_blot(sample_spec()).write_tiff(folder / "sample_blot.tif")

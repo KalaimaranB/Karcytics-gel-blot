@@ -14,7 +14,7 @@ from karcytics_plugins.gel_blot.analysis.stages import (
     NORMALIZERS,
     Registry,
 )
-from tests.fixtures.synthetic_blot import Band, BlotSpec, make_blot
+from karcytics_plugins.gel_blot.analysis.synthetic import Band, BlotSpec, make_blot
 
 pytestmark = pytest.mark.unit
 
