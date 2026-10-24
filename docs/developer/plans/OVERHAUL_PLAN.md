@@ -1,6 +1,6 @@
 # Plan: turn Western Blot into the Gel & Blot workbench
 
-**Status:** Phase 0 done (2026-10-23); paused for the user's review before Phase 1. Resume from the first unchecked checkpoint in [Phases and checkpoints](#7-phases-and-checkpoints).
+**Status:** Phases 0–1 done (2026-10-23); Phases 2–3 under way (the user approved running Phases 1–3 without pausing between them, reporting at the end of Phase 3). Resume from the first unchecked checkpoint in [Phases and checkpoints](#7-phases-and-checkpoints).
 
 **Commits:** everything goes directly on `main` in this repo, `Karcytics-SDK` and `Karcytics-Distribution`. The Hub (`Karcytics`) keeps its `develop` + `chore/*` branch flow. At least one commit per checkpoint group, conventional-commit messages. Other sessions may have uncommitted edits in these repos, so stage by path.
 
@@ -313,13 +313,13 @@ Every checkpoint ends with:
 - [x] 0.7 Integration test that starts the real `ui_daemon` through `karcytics_sdk.testing.ui_daemon`; contract test via `testing.contract`. Replace the three existence-only tests (KS371). Smoke tests that load the two real images (skipped when absent). **Done:** the daemon test passes in under 4 s; real-image tests include one strict xfail for the lane finder (§2.6).
 
 ### Phase 1: SDK foundations (SDK repo first, then a version bump)
-- [ ] 1.1 `StageRail`: horizontal, clickable stages, each with a status (todo, busy, ok, warning, error), an icon plus colour, and a tooltip listing its issues. Themed, keyboard-reachable. Tests in the SDK. CytoMetrics replaces its `StepBar` on its own schedule (noted in its plan).
-- [ ] 1.2 `Param` + `ParamsForm`:
+- [x] 1.1 `StageRail`: horizontal, clickable stages, each with a status (todo, busy, ok, warning, error), an icon plus colour, and a tooltip listing its issues. Themed, keyboard-reachable. Tests in the SDK. **Done:** SDK `beec66f`; CytoMetrics switched in the same change (`21b946c`, its `StepBar` deleted).
+- [x] 1.2 `Param` + `ParamsForm`:
   - Parameter types: number (unit, range, step), integer, choice, bool, each with help text and a basic/advanced flag.
   - The form generates Basic and *Advanced* sections, offers reset to default, and saves "my defaults" through `PluginConfig`.
-  - Ported from CytoMetrics' `Param` and `params_form.py`; CytoMetrics adopts it on its own schedule.
+  - Ported from CytoMetrics' `Param` and `params_form.py`. CytoMetrics' `channel` kind became the generic `options` kind with a `source`; µm/px display became a pluggable unit display. **Done:** SDK `beec66f`; CytoMetrics `21b946c` (its form is now a thin subclass adding `set_scale`/`set_channels`).
 - ~~1.3 `ImageView.view_changed`~~ dropped on 2026-10-23: no second user. `BlotCanvas` (3.2) emits it locally.
-- [ ] 1.4 SDK version bump and release (waits on the user, as CytoMetrics' 1.7 did). Gel & Blot raises `karcytics-sdk>=` to match.
+- [x] 1.4 SDK version bump and release (waits on the user, as CytoMetrics' 1.7 did). Gel & Blot raises `karcytics-sdk>=` to match. **Done locally:** SDK 3.3.0 committed; Gel & Blot and CytoMetrics require `>=3.3.0`. The PyPI release happens when the user pushes SDK `main`; neither plugin's CI can resolve until then.
 
 ### Phase 2: domain model and session (no Qt)
 - [ ] 2.1 `BlotImage` read through SDK `read_image`:

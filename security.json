@@ -1,7 +1,7 @@
 {
     "security_version": 1,
     "plugin_id": "gel_blot",
-    "manifest_hash": "17042924db5d5810a5f42e77054680d87c9c5fb860cecbd87876dd8f0eca6c09",
+    "manifest_hash": "7b25e9d6970aa1c3469b6a65f6fb8bb03257ea571d439115b485036d922e5630",
     "exclusions": [
         "tests"
     ],
