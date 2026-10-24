@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from karcytics_sdk.plugin.components import BioMenu
+from karcytics_sdk.plugin import BioMenu
 from karcytics_sdk.plugin.dialogs import get_double, get_text
 from PySide6.QtCore import QObject, QPoint, Signal
 

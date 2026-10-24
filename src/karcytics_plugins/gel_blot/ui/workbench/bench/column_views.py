@@ -6,8 +6,7 @@ import math
 from dataclasses import replace
 
 import pandas as pd
-from karcytics_sdk.plugin import BioLineEdit
-from karcytics_sdk.plugin.components import BioMenu
+from karcytics_sdk.plugin import BioLineEdit, BioMenu
 from karcytics_sdk.plugin.theme_fallback import Colors
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QPainter, QPen
