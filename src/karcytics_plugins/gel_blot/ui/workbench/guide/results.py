@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from karcytics_sdk.plugin import (
     BioComboBox,
     BioLineEdit,
@@ -18,13 +20,15 @@ from PySide6.QtWidgets import (
 
 from ....analysis import export
 from ....analysis.groups import group_labels
-from ....analysis.model.membrane import Normalization
+from ....analysis.model.image import ImageRole
 from ....analysis.session import BlotSession
 from ..views.options import ERROR_BARS, ViewChoices, toggled
 from ..widgets import ComingCard, button, clear_layout, row
 from .controls import StepControls, section
 
 # ── Results ──────────────────────────────────────────────────────────────
+
+_TOTAL_PROTEIN = "total_protein"  # the loading choice that means the stain image's whole lanes
 
 
 class NormaliseControls(StepControls):
@@ -38,37 +42,51 @@ class NormaliseControls(StepControls):
             )
         )
         self.loading = BioComboBox()
+        self.loading.setAccessibleName("Normalise by")
+        self.loading.currentIndexChanged.connect(self._set_loading)
         self.box.addWidget(self.loading)
         self.box.addWidget(
             section("Compare with", "Fold change = each lane ÷ this lane, protein by protein.")
         )
         self.control = BioComboBox()
+        self.control.setAccessibleName("Control lane")
+        self.control.currentIndexChanged.connect(self._set_control)
         self.box.addWidget(self.control)
-        for combo in (self.loading, self.control):
-            combo.currentIndexChanged.connect(self._apply)
 
-    def _apply(self) -> None:
+    def _set_loading(self) -> None:
+        if self.syncing:
+            return
+        choice = self.loading.currentData() or ""
+        if choice == _TOTAL_PROTEIN:
+            self.session.use_total_protein()
+        else:
+            self.session.use_loading_target(choice)
+
+    def _set_control(self) -> None:
         if self.syncing:
             return
         control = self.control.currentData()
-        self.session.set_normalization(
-            Normalization(
-                loading_target=self.loading.currentData() or "",
-                control_lane=control if control is not None and control >= 0 else None,
-            )
-        )
+        lane = control if control is not None and control >= 0 else None
+        norm = self.session.membrane.normalization
+        self.session.set_normalization(replace(norm, control_lane=lane))
 
     def sync(self) -> None:
         m = self.session.membrane
         self.syncing = True
         try:
-            items = [("Nothing (raw signal)", "")] + [(t.name, t.name) for t in m.targets]
-            repopulate_combo(self.loading, items, restore_data=m.normalization.loading_target)
+            items = [("Nothing (raw signal)", "")]
+            stains = m.placed(ImageRole.TOTAL_PROTEIN)
+            if stains:
+                items.append((f"Total protein · {m.images[stains[0]].title}", _TOTAL_PROTEIN))
+            items += [(t.name, t.name) for t in m.targets]
+            total = self.session.method("normalize")[0].id == _TOTAL_PROTEIN
+            current = _TOTAL_PROTEIN if total else m.normalization.loading_target
+            repopulate_combo(self.loading, items, restore_data=current)
             lanes = [("No control lane", -1)] + [
                 (m.plan.lane_name(i), i) for i in range(len(m.lanes))
             ]
-            current = m.normalization.control_lane
-            repopulate_combo(self.control, lanes, restore_data=-1 if current is None else current)
+            control = m.normalization.control_lane
+            repopulate_combo(self.control, lanes, restore_data=-1 if control is None else control)
         finally:
             self.syncing = False
 

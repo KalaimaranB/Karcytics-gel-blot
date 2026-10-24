@@ -10,8 +10,8 @@ import pandas as pd
 
 from .model.membrane import Normalization
 from .model.plan import LaneKind, LoadingPlan
-from .quantify import BandTable
-from .stages.normalize import Normalizer
+from .quantify import BandTable, LaneTotals
+from .stages.normalize import LoadingInputs, Normalizer
 
 #: Lanes that never get a result: they hold no sample.
 _NO_RESULT = (LaneKind.LADDER, LaneKind.BLANK)
@@ -36,7 +36,9 @@ class ResultTable:
         normalization: Normalization,
         normalizer: Normalizer,
         params: dict[str, Any],
+        totals: LaneTotals | None = None,
     ) -> ResultTable:
+        """`totals` are the whole-lane totals of a total-protein image, when there is one."""
         frame = bands.frame
         if frame.empty:
             return cls(pd.DataFrame(columns=_columns(plan)))
@@ -45,14 +47,21 @@ class ResultTable:
             .agg(area=("area", "sum"), saturated=("saturated", "any"), named=("named", "first"))
             .reset_index()
         )
-        factors = normalizer.factors(frame, normalization.loading_target, params)
-        loading_clipped = set(
-            frame[(frame["target"] == normalization.loading_target) & frame["saturated"]][
-                "lane"
-            ].tolist()
+        target = normalization.loading_target if normalizer.needs_target else ""
+        lane_totals = totals.values if totals else {}
+        samples = tuple(i for i in sorted(lane_totals) if plan.spec(i).kind not in _NO_RESULT)
+        inputs = LoadingInputs(frame, target, lane_totals, samples)
+        factors = normalizer.factors(inputs, params)
+        if normalizer.needs_target:
+            loading_clipped = set(
+                frame[(frame["target"] == target) & frame["saturated"]]["lane"].tolist()
+            )
+        else:
+            loading_clipped = set(totals.clipped) if totals else set()
+        # Until a loading measure is there, values are reported as measured.
+        uses_loading = normalizer.id != "none" and (
+            bool(target) if normalizer.needs_target else bool(factors)
         )
-        # Until a loading control is chosen, values are reported as measured.
-        uses_loading = normalizer.id != "none" and bool(normalization.loading_target)
         records = []
         for row in per.itertuples(index=False):
             lane = int(row.lane)

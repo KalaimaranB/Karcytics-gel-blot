@@ -42,7 +42,7 @@ from ...analysis.pipeline import Stage
 from ...analysis.session import BlotSession
 from ...analysis.state import GelBlotState
 from ...analysis.steps import BY_ID, STEPS, Step, StepId, checklist, steps_in
-from ...analysis.synthetic import sample_plan_rows, write_sample
+from ...analysis.synthetic import sample_plan_rows, write_sample, write_sample_stain
 from . import preferences
 from .bench.bench import GESTURES, Bench
 from .bench.blot_canvas import Tool
@@ -58,9 +58,10 @@ from .guide.lanes_bands import (
 )
 from .guide.method_box import my_defaults
 from .guide.panel import GuidePanel
-from .guide.prepare import CropControls, ImageStepControls, StraightenControls
+from .guide.prepare import CropControls, ImageStepControls, PlaceControls, StraightenControls
 from .guide.results import CompareControls, ExportControls, FigureControls, NormaliseControls
 from .journey import StepBar, thumbnail
+from .line_up import LineUp
 from .progress import Progress, plural
 from .start_page import StartPage, remember_recent
 from .views.compare import CompareView
@@ -116,8 +117,9 @@ class WorkbenchPanel(PluginBase):
         self.bind_undo_history(self.session.history, self.session.restore)
 
         self.start = StartPage()
-        self.bench = Bench(self.session)
-        self.presenter = BenchPresenter(self.session, self.bench, self)
+        self.line_up = LineUp(self.session, self)
+        self.bench = Bench(self.session, self.line_up, self._add_image)
+        self.presenter = BenchPresenter(self.session, self.bench, self.line_up, self)
         self.controls = self._build_controls()
         self.guide = GuidePanel(self.session, self.controls)
         self.compare = CompareView(self.session, self.choices)
@@ -159,6 +161,7 @@ class WorkbenchPanel(PluginBase):
             StepId.IMAGE: ImageStepControls(s),
             StepId.STRAIGHTEN: StraightenControls(s, self.presenter.preview_angle),
             StepId.CROP: self.crop_controls,
+            StepId.PLACE: PlaceControls(s, self.line_up),
             StepId.LANES: LaneControls(s),
             StepId.SAMPLES: SampleControls(s),
             StepId.BANDS: BandControls(s),
@@ -265,6 +268,20 @@ class WorkbenchPanel(PluginBase):
         if path:
             self.open_image(path)
 
+    def _add_image(self) -> None:
+        path = get_image_path(self, "Add an image of this membrane")
+        if not path:
+            return
+        try:
+            added = self.session.other_images.add(path)
+        except (OSError, ValueError) as exc:
+            show_error(self, "Could not add the image", f"{Path(path).name}:\n{exc}")
+            return
+        if added:
+            entry = self.session.membrane.images[-1]
+            where = "It is lined up (same framing)." if entry.placement else "Line it up next."
+            self.show_toast(f"Added {entry.title} as {entry.role.label.lower()}. {where}")
+
     def open_image(self, path: str, plan: LoadingPlan | None = None) -> None:
         defaults = {f: (d.get("method", ""), d.get("params", {})) for f, d in my_defaults().items()}
         try:
@@ -282,6 +299,7 @@ class WorkbenchPanel(PluginBase):
     def _open_sample(self) -> None:
         folder = Path(tempfile.gettempdir()) / "karcytics_gel_blot"
         self.open_image(str(write_sample(folder)), LoadingPlan.from_rows(sample_plan_rows()))
+        self.session.other_images.add(str(write_sample_stain(folder)))
         self.show_toast(
             "A made-up blot to practise on. Each step says what to check; Continue moves on."
         )
@@ -294,6 +312,7 @@ class WorkbenchPanel(PluginBase):
         if not has_image:
             self.start.refresh()
             return
+        self.line_up.sync()
         self.presenter.refresh(changed)
         self.guide.sync(self.step)
         self._refresh_chrome()

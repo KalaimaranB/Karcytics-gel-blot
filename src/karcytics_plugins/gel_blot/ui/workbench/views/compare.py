@@ -301,12 +301,12 @@ class CompareView(QWidget):
         self.verdicts.setText(self._verdicts(summary, rows))
 
     def _verdicts(self, summary: pd.DataFrame, rows: pd.DataFrame) -> str:
-        m = self.session.membrane
         lines = []
         tick, bang = "<span style='color:%s'>✓</span>", "<span style='color:%s'>!</span>"
         ok, warn = tick % Colors.ACCENT_SUCCESS, bang % Colors.ACCENT_WARNING
-        if m.normalization.loading_target:
-            lines.append(f"{ok} Normalised to {m.normalization.loading_target} in each lane.")
+        loading = self.session.loading_label()
+        if loading:
+            lines.append(f"{ok} Normalised to {loading} in each lane.")
         else:
             lines.append(
                 f"{warn} Not normalised: differences in loading show up as differences here."

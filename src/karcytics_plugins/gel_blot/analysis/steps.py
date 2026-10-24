@@ -1,4 +1,4 @@
-"""The thirteen steps the workbench walks through, and what each one asks the user to check.
+"""The fourteen steps the workbench walks through, and what each one asks the user to check.
 
 The steps are grouped into four stages (Prepare, Lanes, Bands, Results) and
 each belongs to one pipeline ``Stage``. ``checklist(session, step)`` says,
@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 from . import qc
 from .groups import group_labels
 from .model.bands import TargetRole
+from .model.image import ImageRole
 from .model.plan import LaneKind
 from .pipeline import Stage
 from .qc import Issue, Severity
@@ -31,6 +32,7 @@ class StepId(StrEnum):
     IMAGE = "image"
     STRAIGHTEN = "straighten"
     CROP = "crop"
+    PLACE = "place"
     LANES = "lanes"
     SAMPLES = "samples"
     BACKGROUND = "background"
@@ -69,6 +71,10 @@ STEPS: tuple[Step, ...] = (
     Step(StepId.CROP, 0, "Crop", "Crop to the membrane",
          "Drag a frame around the membrane. Only what's inside is searched for lanes.",
          Stage.IMAGES, "Drag on the image to draw the frame · Shift + drag over dust to exclude it"),
+    Step(StepId.PLACE, 0, "Line up", "Line up the other images",
+         "A stain or ladder photo is used only once it sits exactly on the blot. Same-framed images "
+         "line up by themselves; for others, click the same point in both, at least twice.",
+         Stage.IMAGES, "Click a point on the blot, then the same point in the other image · Blend to check"),
     Step(StepId.LANES, 1, "Find lanes", "Check the lanes",
          "Each lane should sit inside one blue frame. Drag an edge to fix it; right-click to split or merge.",
          Stage.LANES, "Drag a lane edge · right-click to split, merge or add a gap · click a lane to select it"),
@@ -91,8 +97,8 @@ STEPS: tuple[Step, ...] = (
          "The ladder lane gives every band a size in kDa.",
          Stage.BANDS, "This step is optional for now", coming="Phase 6"),
     Step(StepId.NORMALISE, 3, "Normalise", "Normalise",
-         "Divide each protein by a loading control in the same lane, then compare each lane with "
-         "a control lane.",
+         "Divide each protein by a loading control or the total protein in the same lane, then "
+         "compare each lane with a control lane.",
          Stage.NORMALIZE, "Click a lane to see its numbers"),
     Step(StepId.COMPARE, 3, "Compare", "Compare the groups",
          "Each group's mean, spread and fold change, from the factors you gave the lanes.",
@@ -201,6 +207,38 @@ def _crop(s: BlotSession) -> list[Item]:
     return items
 
 
+def _place(s: BlotSession) -> list[Item]:
+    m = s.membrane
+    others = m.others()
+    if not others:
+        return [
+            Item(
+                Mark.INFO,
+                "Only one image. Add a total-protein stain or a ladder photo in Check image to "
+                "use it here. You can skip this step.",
+            )
+        ]
+    items = []
+    for i in others:
+        entry = m.images[i]
+        placement = entry.placement
+        if placement is None:
+            items.append(Item(Mark.WARN, f"{entry.title} isn't lined up yet"))
+        elif placement.pairs:
+            items.append(
+                Item(
+                    Mark.OK,
+                    f"{entry.title}: {len(placement.pairs)} landmark pairs, "
+                    f"within {placement.residual:.1f} px{', mirrored' if placement.mirrored else ''}",
+                )
+            )
+        else:
+            dx, dy = placement.shift
+            moved = f", moved {dx:+.1f}, {dy:+.1f} px" if abs(dx) + abs(dy) >= 0.1 else ""
+            items.append(Item(Mark.OK, f"{entry.title}: same framing{moved}"))
+    return items + [i for i in _issues(s, qc.unplaced_images) if "within" in i.text]
+
+
 def _lanes(s: BlotSession) -> list[Item]:
     count = len(s.membrane.lanes)
     items = [Item(Mark.OK, f"{count} lanes found")] if count else []
@@ -271,14 +309,20 @@ def _sizes(s: BlotSession) -> list[Item]:
 def _normalise(s: BlotSession) -> list[Item]:
     norm = s.membrane.normalization
     items = []
-    if norm.loading_target:
-        items.append(Item(Mark.OK, f"Normalised to {norm.loading_target}"))
+    label = s.loading_label()
+    if label:
+        items.append(Item(Mark.OK, f"Normalised to {label}"))
+    elif s.membrane.placed(ImageRole.TOTAL_PROTEIN):
+        items.append(
+            Item(Mark.WARN, "Choose what to normalise by", "total_protein", "Use total protein")
+        )
     else:
         loading = [t.name for t in s.membrane.targets if t.role == TargetRole.LOADING]
         fix = f"loading:{loading[0]}" if loading else ""
         items.append(
             Item(Mark.WARN, "Choose a loading control", fix, f"Use {loading[0]}" if loading else "")
         )
+    items += [i for i in _issues(s, qc.total_protein) if i.mark == Mark.WARN]
     if norm.control_lane is not None:
         items.append(Item(Mark.OK, f"Compared with {s.membrane.plan.lane_name(norm.control_lane)}"))
     samples = s.membrane.plan.indices(LaneKind.SAMPLE)
@@ -295,7 +339,7 @@ def _normalise(s: BlotSession) -> list[Item]:
 def _compare(s: BlotSession) -> list[Item]:
     plan = s.membrane.plan
     items = []
-    if not s.membrane.normalization.loading_target:
+    if not s.loading_label():
         items.append(Item(Mark.WARN, "Raw values: normalise first for fair comparisons"))
     groups = group_labels(plan)
     sizes = sorted({len(v) for v in groups.values()}) if groups else []
@@ -336,6 +380,7 @@ _CHECKLISTS: dict[StepId, Callable[[BlotSession], list[Item]]] = {
     StepId.IMAGE: _image,
     StepId.STRAIGHTEN: _straighten,
     StepId.CROP: _crop,
+    StepId.PLACE: _place,
     StepId.LANES: _lanes,
     StepId.SAMPLES: _samples,
     StepId.BACKGROUND: _background,

@@ -7,12 +7,14 @@ there is one place where a number is computed.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
+from scipy.ndimage import uniform_filter, uniform_filter1d
 
 from .model.bands import Band, Target, band_rows, target_of
 from .model.geometry import LaneGeometry
@@ -111,3 +113,74 @@ class BandTable:
                 }
             )
         return cls(pd.DataFrame(records, columns=BAND_COLUMNS), rows)
+
+
+#: Fewer columns than this between lanes, and each row's background is its faintest pixels instead.
+_MIN_GAP_COLUMNS = 6
+_FALLBACK_PERCENTILE = 5
+_NOISE_PX = 5  # the square smoothed over before the percentile
+#: Rows the background is smoothed over (it changes slowly down a membrane).
+_BACKGROUND_ROWS = 15
+#: A lane with more of its rows than this outside the other image can't be totalled.
+_MOST_OUTSIDE = 0.1
+
+
+@dataclass
+class LaneTotals:
+    """Each lane's whole-lane signal on another image of the membrane (a total-protein stain)."""
+
+    image: int  # which image of the membrane
+    values: dict[
+        int, float
+    ]  # lane → summed signal above the membrane background (nan: off the image)
+    clipped: frozenset[int]  # lanes with saturated pixels
+    background: NDArray[np.float64]  # per row, lanes.top to lanes.bottom
+
+
+def membrane_background(rows: NDArray[np.float64], lanes: LaneGeometry) -> NDArray[np.float64]:
+    """The bare membrane's signal in each row: the space between lanes, or the row's faintest pixels.
+
+    Per row, because a stain's background often drifts down the membrane.
+    """
+    left, right = lanes.lanes[0].left, lanes.lanes[-1].right
+    between = np.zeros(rows.shape[1], dtype=bool)
+    between[left:right] = True
+    for lane in lanes.lanes:
+        between[lane.left : lane.right] = False
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # rows wholly off the image are NaN
+        if between.sum() >= _MIN_GAP_COLUMNS:
+            per_row = np.nanmedian(rows[:, between], axis=1)
+        else:
+            # Smoothed first: a low percentile of noisy pixels sits below the true background.
+            span = rows[:, left:right]
+            off = np.isnan(span)  # off the other image; the filter can't take NaN
+            smooth = uniform_filter(
+                np.where(off, np.nanmedian(span), span), _NOISE_PX, mode="nearest"
+            )
+            per_row = np.nanpercentile(np.where(off, np.nan, smooth), _FALLBACK_PERCENTILE, axis=1)
+    per_row = np.where(np.isfinite(per_row), per_row, np.nanmedian(per_row))
+    return uniform_filter1d(per_row, size=_BACKGROUND_ROWS, mode="nearest")
+
+
+def whole_lanes(measured: Measured, lanes: LaneGeometry, image: int) -> LaneTotals:
+    """Sum every row of each lane above the membrane's own background.
+
+    A stain like Ponceau colours every protein, so the whole lane, not its
+    bands, is the measure of how much was loaded.
+    """
+    signal = measured.signal
+    rows = signal[lanes.top : lanes.bottom]
+    background = membrane_background(rows, lanes)
+    values, clipped = {}, set()
+    for i, lane in enumerate(lanes.lanes):
+        columns = strip(signal, lane, lanes.top, lanes.bottom)
+        outside = np.isnan(columns).all(axis=1)
+        if outside.mean() > _MOST_OUTSIDE:
+            values[i] = float("nan")
+            continue
+        profile = np.nanmedian(columns[~outside], axis=1)
+        values[i] = float(np.maximum(profile - background[~outside], 0.0).sum())
+        if strip(measured.saturated, lane, lanes.top, lanes.bottom).any():
+            clipped.add(i)
+    return LaneTotals(image, values, frozenset(clipped), background)

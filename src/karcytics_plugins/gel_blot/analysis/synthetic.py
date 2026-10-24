@@ -20,7 +20,7 @@ between them are what a correct densitometry pipeline must recover.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -248,7 +248,46 @@ def sample_plan_rows() -> list[list[str]]:
     return rows
 
 
+#: Marker-like bands a total-protein stain shows in every lane (kDa, peak height at 1× loading).
+_STAIN_BANDS = ((150, 0.05), (90, 0.08), (55, 0.12), (42, 0.10), (30, 0.07), (18, 0.05))
+
+
+def total_protein_spec(spec: BlotSpec, loading: tuple[float, ...]) -> BlotSpec:
+    """A total-protein stain of the blot `spec`: every lane stained in proportion to `loading`.
+
+    Same lanes and framing, a smear plus a few stronger bands per lane, no
+    dust, so each lane's true total (``lane_total``) scales with its loading.
+    """
+    bands = tuple(
+        Band(lane, f"stain_{mw}", mw, height * load, 3.0)
+        for lane, load in enumerate(loading)
+        for mw, height in _STAIN_BANDS
+        if load
+    )
+    return replace(
+        spec,
+        bands=bands,
+        ladder_lane=None,
+        smear=tuple(0.06 * load for load in loading),
+        speckles=0,
+        seed=spec.seed + 1,
+    )
+
+
 def write_sample(folder: Path) -> Path:
     """Write the sample blot as a 16-bit TIFF in `folder` and return its path."""
     folder.mkdir(parents=True, exist_ok=True)
     return make_blot(sample_spec()).write_tiff(folder / "sample_blot.tif")
+
+
+def sample_loading() -> tuple[float, ...]:
+    """How much went into each sample-blot lane, relative to the average (the ladder: 0)."""
+    mean = sum(_SAMPLE_LOADING) / len(_SAMPLE_LOADING)
+    return (0.0, *(a / mean for a in _SAMPLE_LOADING))
+
+
+def write_sample_stain(folder: Path) -> Path:
+    """Write the sample blot's Ponceau-style total-protein stain (same framing) and return its path."""
+    folder.mkdir(parents=True, exist_ok=True)
+    spec = total_protein_spec(sample_spec(), sample_loading())
+    return make_blot(spec).write_tiff(folder / "sample_ponceau.tif")

@@ -24,14 +24,15 @@ from karcytics_sdk.plugin.citations import MethodStep
 from karcytics_sdk.plugin.history import UndoHistory
 
 from .. import citations  # noqa: F401  (registers the citations the stages name)
-from .commands import BandCommands, ImageCommands, LaneCommands
+from .commands import BandCommands, ImageCommands, LaneCommands, MembraneImages
 from .derive import REGISTRIES, Derivations, ImageLoader, method_of
+from .model.exposure import exposure_seconds
 from .model.image import BlotImage, ImageEntry, Measured, auto_orientation
 from .model.membrane import Membrane, Normalization, StageChoice
 from .model.plan import LaneKind, LoadingPlan
 from .pipeline import FAMILY_STAGE, Stage
 from .qc import Issue, QCContext, Severity, run_checks
-from .quantify import BandTable, LaneTrace
+from .quantify import BandTable, LaneTotals, LaneTrace
 from .results import ResultTable
 
 Listener = Callable[[set[Stage]], None]
@@ -46,6 +47,7 @@ class BlotSession:
         self._listeners: list[Listener] = []
         self._memos: dict[str, tuple[Membrane, Any]] = {}
         self.images = ImageCommands(self)
+        self.other_images = MembraneImages(self)
         self.lanes = LaneCommands(self)
         self.bands = BandCommands(self)
 
@@ -105,7 +107,7 @@ class BlotSession:
         """
         path = str(path)
         self._derive.clear()
-        entry = ImageEntry(path=path)
+        entry = ImageEntry(path=path, exposure_s=exposure_seconds(path))
         image = self._derive.image(Membrane(images=(entry,)))
         assert image is not None  # the membrane has an image
         entry = replace(entry, orientation=auto_orientation(image, entry))
@@ -147,6 +149,22 @@ class BlotSession:
             "Change normalisation", replace(self._membrane, normalization=normalization)
         )
 
+    def use_loading_target(self, name: str) -> bool:
+        """Normalise by the target row `name` in each lane (a loading control)."""
+        m = self._membrane
+        choice = m.choice("normalize")
+        if choice is not None and choice.method != "loading_target":
+            m = m.with_choice("normalize", StageChoice.of("loading_target"))
+        m = replace(m, normalization=replace(m.normalization, loading_target=name))
+        return self.commit("Change normalisation", m)
+
+    def use_total_protein(self) -> bool:
+        """Normalise by the whole lane of the lined-up total-protein image."""
+        return self.commit(
+            "Normalise to total protein",
+            self._membrane.with_choice("normalize", StageChoice.of("total_protein")),
+        )
+
     def apply_fix(self, fix: str) -> bool:
         """Run the command an issue or checklist item offers as its fix.
 
@@ -156,13 +174,14 @@ class BlotSession:
         kind, _, value = fix.partition(":")
         norm = self._membrane.normalization
         if kind == "loading" and value:
-            return self.set_normalization(replace(norm, loading_target=value))
+            return self.use_loading_target(value)
         if kind == "control" and value.isdigit():
             return self.set_normalization(replace(norm, control_lane=int(value)))
         fixes: dict[str, Callable[[], bool]] = {
             "find_lanes": self.lanes.find,
             "find_bands": self.bands.find,
             "auto_orient": self.images.auto_orient,
+            "total_protein": self.use_total_protein,
         }
         return fixes[fix]() if fix in fixes else False
 
@@ -203,13 +222,32 @@ class BlotSession:
 
         return cast(BandTable, self._memo("bands", build))
 
+    def lane_totals(self) -> LaneTotals | None:
+        """Whole-lane totals on the lined-up total-protein image, if there is one."""
+        return self._derive.lane_totals(self._membrane)
+
     def results(self) -> ResultTable:
         def build() -> ResultTable:
             normalizer, params = self.method("normalize")
             m = self._membrane
-            return ResultTable.build(self.band_table(), m.plan, m.normalization, normalizer, params)
+            totals = self.lane_totals() if normalizer.id == "total_protein" else None
+            return ResultTable.build(
+                self.band_table(), m.plan, m.normalization, normalizer, params, totals
+            )
 
         return cast(ResultTable, self._memo("results", build))
+
+    def loading_label(self) -> str:
+        """What results are normalised by, in words ("" while they are raw)."""
+        normalizer, _ = self.method("normalize")
+        if normalizer.id == "total_protein":
+            totals = self.lane_totals()
+            if totals is None:
+                return ""
+            return f"total protein ({self._membrane.images[totals.image].title})"
+        if normalizer.needs_target:
+            return self._membrane.normalization.loading_target
+        return ""
 
     def qc_context(self) -> QCContext:
         has_image = self._membrane.image is not None
@@ -218,6 +256,7 @@ class BlotSession:
             image=self.blot_image() if has_image else None,
             bands=self.band_table() if has_image else None,
             normalizer_id=self.method("normalize")[0].id,
+            totals=self.lane_totals() if has_image else None,
         )
 
     def issues(self) -> list[Issue]:
@@ -232,7 +271,7 @@ class BlotSession:
             Stage.IMAGES: m.image is not None,
             Stage.LANES: bool(m.lanes.lanes),
             Stage.BANDS: bool(m.bands),
-            Stage.NORMALIZE: bool(m.normalization.loading_target),
+            Stage.NORMALIZE: bool(self.loading_label()),
             Stage.COMPARE: False,
         }[stage]
         return worst, [i.message for i in issues], done

@@ -1,10 +1,11 @@
-"""Controls for the Prepare steps: check the image, straighten it, crop it."""
+"""Controls for the Prepare steps: check the image, straighten it, crop it, line up the others."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 
 from karcytics_sdk.plugin import (
+    BioCaptionLabel,
     BioComboBox,
     BioDoubleSpinBox,
     BioToggleButton,
@@ -12,14 +13,12 @@ from karcytics_sdk.plugin import (
 )
 from karcytics_sdk.plugin.timing import Debouncer
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (
-    QSlider,
-    QWidget,
-)
+from PySide6.QtWidgets import QCheckBox, QSlider, QWidget
 
 from ....analysis.model.image import DisplayRange
 from ....analysis.session import BlotSession
 from ..bench.blot_canvas import Tool
+from ..line_up import LineUp
 from ..widgets import button, row
 from .controls import SETTLE_MS, StepControls, section
 
@@ -228,5 +227,82 @@ class CropControls(StepControls):
         try:
             self.draw.setChecked(tool == Tool.CROP)
             self.exclude.setChecked(tool == Tool.EXCLUDE)
+        finally:
+            self.syncing = False
+
+
+class PlaceControls(StepControls):
+    """Line another image up: same framing (plus a nudge), or landmark pairs; Blend to check."""
+
+    def __init__(
+        self, session: BlotSession, line_up: LineUp, parent: QWidget | None = None
+    ) -> None:
+        super().__init__(session, parent)
+        self.line_up = line_up
+        self.box.addWidget(
+            section(
+                "Same framing",
+                "For images the imager took without moving the membrane (a stain or marker image "
+                "from the same session). The lanes give the sideways shift; nudge the rest.",
+            )
+        )
+        self.box.addWidget(
+            button("Same framing", "Line it up as framed like the blot", self._framing)
+        )
+        self.box.addWidget(
+            row(
+                button("←", "Nudge left one pixel", lambda: self._nudge(-1, 0)),
+                button("→", "Nudge right one pixel", lambda: self._nudge(1, 0)),
+                button("↑", "Nudge up one pixel", lambda: self._nudge(0, -1)),
+                button("↓", "Nudge down one pixel", lambda: self._nudge(0, 1)),
+            )
+        )
+        self.box.addWidget(
+            section(
+                "Landmarks",
+                "For a photo or a scan framed differently. Click a point on the blot, then the same "
+                "point in the other image: a ladder band, a cut corner, a well. Two pairs line it up; "
+                "three or more also find a mirrored image and show how well it fits.",
+            )
+        )
+        self.waiting = BioCaptionLabel("")
+        self.waiting.setWordWrap(True)
+        self.box.addWidget(self.waiting)
+        self.stretch = QCheckBox("Allow a stretch (3+ pairs)")
+        self.stretch.setToolTip(
+            "For a membrane that shrank or swelled more one way than the other."
+        )
+        self.stretch.toggled.connect(lambda on: None if self.syncing else line_up.set_stretch(on))
+        self.box.addWidget(self.stretch)
+        self.box.addWidget(
+            row(
+                button("Undo last pair", "Take back the last point or pair", line_up.undo_pair),
+                button(
+                    "Clear", "Forget every pair; the image is no longer lined up", line_up.clear
+                ),
+            )
+        )
+        self.blend = BioToggleButton("Blend on the blot")
+        self.blend.setToolTip("Lay the other image over the blot in colour, to check it lines up.")
+        self.blend.toggled.connect(lambda on: None if self.syncing else line_up.set_blend(on))
+        self.box.addWidget(self.blend)
+        line_up.changed.connect(self.sync)
+
+    def _framing(self) -> None:
+        if self.line_up.index >= 0:
+            self.session.other_images.line_up_framing(self.line_up.index)
+
+    def _nudge(self, dx: float, dy: float) -> None:
+        if self.line_up.index >= 0:
+            self.session.other_images.nudge(self.line_up.index, dx, dy)
+
+    def sync(self) -> None:
+        self.syncing = True
+        try:
+            has_other = self.line_up.index >= 0
+            self.setEnabled(has_other)
+            self.waiting.setText(self.line_up.waiting_for if has_other else "")
+            self.stretch.setChecked(self.line_up.stretch)
+            self.blend.setChecked(self.line_up.blend)
         finally:
             self.syncing = False

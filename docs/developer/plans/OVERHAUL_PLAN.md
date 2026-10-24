@@ -1,6 +1,6 @@
 # Plan: turn Western Blot into the Gel & Blot workbench
 
-**Status:** Phases 0–3 done up to 3.9, plus 3.9b, the guided UI rebuild (2026-10-24); waiting for the user's live test of the workbench preview. 3.10 (parity gate) waits on 4.5. Resume from the first unchecked checkpoint in [Phases and checkpoints](#7-phases-and-checkpoints).
+**Status:** Phases 0–3 done up to 3.9, plus 3.9b, the guided UI rebuild (2026-10-24). Phase 4's first chunk (4.1, 4.3, 4.5: several images, lining them up, total-protein normalisation) done 2026-10-24; waiting for the user's live test. 3.10 (parity gate) can now be checked. Resume from the first unchecked checkpoint in [Phases and checkpoints](#7-phases-and-checkpoints).
 
 **Commits:** everything goes directly on `main` in this repo, `Karcytics-SDK` and `Karcytics-Distribution`. The Hub (`Karcytics`) keeps its `develop` + `chore/*` branch flow. At least one commit per checkpoint group, conventional-commit messages. Other sessions may have uncommitted edits in these repos, so stage by path.
 
@@ -383,16 +383,18 @@ Every checkpoint ends with:
   Finally, lower the doctor baseline.
 
 ### Phase 4: several images per membrane
-- [ ] 4.1 Membrane rail: add images, assign roles, read exposure and channel from metadata (editable), thumbnails, saturated %, placement status.
+- [x] 4.1 Membrane rail: add images, assign roles, read exposure and channel from metadata (editable), thumbnails, saturated %, placement status. **Done:** the list sits at the top of Check image (`bench/membrane_views.py`); `session.other_images` adds, removes, sets the role and exposure. The exposure is read from any text the file carries (`model/exposure.py`); the SDK reader has no exposure field and only this plugin needs it. Per-image channel choice waits for 4.6. The sample blot now comes with a same-framed Ponceau-style stain (`synthetic.total_protein_spec`).
 - [ ] 4.2 **Photo straightening:**
   - Detect the membrane's four corners (or let the user drag them) and correct the perspective.
   - Flatten the illumination and set a membrane ROI that excludes the paper or bench. The flattening is CytoMetrics' `illumination()`, moved into SDK `contrib.imaging` first (with its tests) and adopted by CytoMetrics in the same change, so there is one copy.
-- [ ] 4.3 **Placement:**
+- [x] 4.3 **Placement:**
   - Landmark pairs (click the same ladder band in both images, ≥2 pairs → similarity, ≥3 → affine), with mirror detection and a residual readout.
   - Phase correlation for images with the same framing.
   - A blend/flicker toggle to check the result, and a manual nudge.
+
+  **Done:** a new step, *Line up* (Prepare, after Crop), with the other image beside the blot. `model/placement.py`: `Placement` (2 × 3 affine from the other image's oriented pixels to the measured image's), `fit_landmarks` (similarity; with ≥3 pairs the mirrored fit is tried too; *Allow a stretch* gives an affine), per-pair errors and RMS, `warp_onto` (NaN outside the image). Same framing follows the measured image's orientation, so straightening later keeps them together. Deviation: phase correlation locked onto bands when the two images show different proteins (a blot and its stain), so same framing finds only the sideways shift, from the lanes' column profiles, and the user nudges the rest. Blend only, no flicker.
 - [ ] 4.4 Coloured prestained ladders: find the ladder lane and its marker bands from colour, using `ladders.json` marker colours. These also become placement landmarks.
-- [ ] 4.5 Total-protein normalisation from an image with the total-protein role, integrating the **whole lane** of each placed lane (fixes §2.5.4). Ponceau is now just this role.
+- [x] 4.5 Total-protein normalisation from an image with the total-protein role, integrating the **whole lane** of each placed lane (fixes §2.5.4). Ponceau is now just this role. **Done:** `quantify.whole_lanes` sums each lane's median profile above a per-row membrane background (the space between lanes, or the row's faintest pixels after smoothing when lanes touch). The `total_protein` normaliser gives factors relative to the average sample lane. Within 3% of the truth on a same-framed stain and 5% on a turned, mirrored, rescaled photo (`tests/functional/test_membrane_images.py`; the legacy engine's xfail stays until the legacy code goes at 3.10). QC: unplaced images, a loose landmark fit, lanes off the stain, a saturated stain.
 - [ ] 4.6 Multichannel files become one image per channel (LI-COR 700/800, Azure, iBright exports).
 - [ ] 4.7 Exposure advisor: suggest the longest unsaturated exposure per target. A target can be measured on a different exposure from the loading control.
 - [ ] 4.8 Artifact QC: speckle and blotch detection inside lanes, with *Exclude these* as the fix.
@@ -512,4 +514,6 @@ Every checkpoint ends with:
 - 2026-10-23 (Phase 3): adding a band is a double-click, not a click, so a click can always select a lane or band safely.
 - 2026-10-23 (Phase 3): ladder marks are measured but never grouped into unnamed target rows; the target column lists sample rows only.
 - 2026-10-23 (Phase 3): auto-straightening ignores tilts under 1° (a smiling gel reads as one).
+- 2026-10-24 (Phase 4): same-framed images are lined up sideways only (lanes) plus a nudge; phase correlation between a blot and its stain followed the bands, not the membrane.
+- 2026-10-24 (Phase 4): a stain's background is estimated per row: Ponceau backgrounds drift down the membrane, and a constant baseline pulled every lane's factor toward 1.
 - 2026-10-23: the chemi image's third lane is the ladder after all (the user corrected an earlier message). From the course protocol: target phospho-ERK1/2, J774A.1 ± LPS, ChemiDoc MP, Kaleidoscope ladder. The Kaleidoscope becomes the first ladder preset (6.1), with its values and colours checked against Bio-Rad's own document.

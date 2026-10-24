@@ -2,7 +2,7 @@
 
 Top to bottom, every step has the same shape:
 
-1. "Prepare · step 2 of 13", the step's title and one sentence;
+1. "Prepare · step 2 of 14", the step's title and one sentence;
 2. the checklist, which ticks itself and offers a fix where one exists;
 3. the step's main controls;
 4. *Fine-tune*: the method boxes (help, citation, reset, save as my defaults);
@@ -35,7 +35,8 @@ FINE_FAMILIES = {
 NEXT = {
     StepId.IMAGE: "Looks right · Straighten",
     StepId.STRAIGHTEN: "Level · Crop",
-    StepId.CROP: "Cropped · Find lanes",
+    StepId.CROP: "Cropped · Line up",
+    StepId.PLACE: "Lined up · Find lanes",
     StepId.LANES: "Lanes right · Name samples",
     StepId.SAMPLES: "Named · Background",
     StepId.BACKGROUND: "Looks right · Find bands",

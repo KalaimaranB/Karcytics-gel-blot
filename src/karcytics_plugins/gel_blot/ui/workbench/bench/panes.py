@@ -2,7 +2,8 @@
 
 Each pane reads the session (and the shared selection) in ``refresh`` and
 draws it; none of them edits anything except the sample table, which
-hands its edits back as a new loading plan.
+hands its edits back as a new loading plan, and the membrane's image list
+(``membrane_views``).
 """
 
 from __future__ import annotations
@@ -106,8 +107,19 @@ class HistogramView(_Painted):
 
 
 class ImagePane(Pane):
-    def __init__(self, session: BlotSession, selection: Selection, parent: QWidget | None = None):
+    """The membrane's images (`images`, a list above), then the measured image's histogram and facts."""
+
+    def __init__(
+        self,
+        session: BlotSession,
+        selection: Selection,
+        images: QWidget | None = None,
+        parent: QWidget | None = None,
+    ):
         super().__init__(session, selection, parent)
+        self.images = images
+        if images is not None:
+            self.body.addWidget(images)
         self.body.addWidget(PaneHeader("Signal histogram", "every pixel · log scale"))
         self.histogram = HistogramView()
         self.body.addWidget(self.histogram)

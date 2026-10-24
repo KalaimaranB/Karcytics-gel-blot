@@ -18,6 +18,7 @@ from karcytics_sdk.plugin.theme_fallback import Colors
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QImage, QPen, QPixmap
 from PySide6.QtWidgets import (
+    QGraphicsEllipseItem,
     QGraphicsLineItem,
     QGraphicsPixmapItem,
     QGraphicsRectItem,
@@ -39,6 +40,7 @@ class Tool(Enum):
     SELECT = "select"
     CROP = "crop"
     EXCLUDE = "exclude"
+    POINT = "point"  # a click marks a landmark
 
 
 def _pen(color: str, width: float = 1.5, style: Qt.PenStyle = Qt.PenStyle.SolidLine) -> QPen:
@@ -56,6 +58,7 @@ class BlotCanvas(ImageView):
     rect_drawn = Signal(object, object)  # Tool, Rect
     edge_moved = Signal(int, str, float)  # lane, "left"/"right", new x
     context_requested = Signal(float, float, QPoint)  # image x, y, global position
+    point_clicked = Signal(float, float)  # Tool.POINT: image x, y
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -129,6 +132,39 @@ class BlotCanvas(ImageView):
             line.setPen(pen)
             line.setOpacity(0.55)
             self.add_to_layer("guides", line)
+
+    def show_points(self, points: list[tuple[float, float]], pending: bool = False) -> None:
+        """Numbered landmark markers; with `pending`, the last one waits for its partner."""
+        self.clear_layer("points")
+        self.layer("points", z=8)
+        for i, (x, y) in enumerate(points):
+            waiting = pending and i == len(points) - 1
+            color = Colors.ACCENT_WARNING if waiting else Colors.ACCENT_PRIMARY
+            reach = 6 / max(self.transform().m11(), 1e-6)
+            ring = QGraphicsEllipseItem(QRectF(x - reach, y - reach, 2 * reach, 2 * reach))
+            ring.setPen(_pen(color, 2.0))
+            self.add_to_layer("points", ring)
+            label = QGraphicsSimpleTextItem(str(i + 1))
+            label.setBrush(QBrush(QColor(color)))
+            label.setFlag(QGraphicsSimpleTextItem.GraphicsItemFlag.ItemIgnoresTransformations)
+            label.setPos(x + reach, y - 2 * reach)
+            self.add_to_layer("points", label)
+
+    def show_blend(self, signal: np.ndarray | None) -> None:
+        """Another image laid over the blot in the accent colour, to check it lines up."""
+        self.clear_layer("blend")
+        if signal is None:
+            return
+        color = QColor(Colors.ACCENT_PRIMARY)
+        strength = np.nan_to_num(np.clip(signal, 0.0, 1.0))
+        strength = strength / max(float(strength.max()), 1e-6)
+        rgba = np.zeros((*strength.shape, 4), np.uint8)
+        rgba[..., 0], rgba[..., 1], rgba[..., 2] = color.red(), color.green(), color.blue()
+        rgba[..., 3] = (strength * 200).astype(np.uint8)
+        h, w = strength.shape
+        image = QImage(rgba.data, w, h, 4 * w, QImage.Format.Format_RGBA8888).copy()
+        self.add_to_layer("blend", QGraphicsPixmapItem(QPixmap.fromImage(image)))
+        self.layer("blend", z=2)
 
     # ── Drawing ──────────────────────────────────────────────────────────
 
@@ -237,6 +273,10 @@ class BlotCanvas(ImageView):
                 scene.x(), self._lanes.top, scene.x(), self._lanes.bottom
             )
             self._drag_item.setPen(_pen(Colors.ACCENT_WARNING, 2))
+        elif self._tool == Tool.POINT:
+            self.point_clicked.emit(scene.x(), scene.y())
+            event.accept()
+            return
         elif self._tool != Tool.SELECT or self._is_shift(event):
             self._drag_item = QGraphicsRectItem(QRectF(scene, scene))
             self._drag_item.setPen(_pen(Colors.ACCENT_WARNING, 1.5, Qt.PenStyle.DashLine))

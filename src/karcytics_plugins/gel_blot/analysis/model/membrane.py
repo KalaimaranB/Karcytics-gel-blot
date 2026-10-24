@@ -14,7 +14,7 @@ from typing import Any
 
 from .bands import Band, Target
 from .geometry import LaneGeometry
-from .image import ImageEntry
+from .image import ImageEntry, ImageRole
 from .plan import LoadingPlan
 
 
@@ -73,6 +73,22 @@ class Membrane:
         images = list(self.images)
         images[self.active] = entry
         return replace(self, images=tuple(images))
+
+    def with_entry(self, index: int, entry: ImageEntry) -> Membrane:
+        """`entry` in place of image `index`."""
+        images = list(self.images)
+        images[index] = entry
+        return replace(self, images=tuple(images))
+
+    def others(self) -> list[int]:
+        """The indices of every image except the measured one."""
+        return [i for i in range(len(self.images)) if i != self.active]
+
+    def placed(self, role: ImageRole) -> list[int]:
+        """The other images of `role` that have been lined up with the measured one."""
+        return [
+            i for i in self.others() if self.images[i].role == role and self.images[i].placement
+        ]
 
     def lane_plan(self) -> LoadingPlan:
         """The loading plan with a row for every lane found (new lanes are blank samples)."""

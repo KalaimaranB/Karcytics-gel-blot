@@ -85,10 +85,14 @@ class Progress:
 
     def _results_status(self) -> tuple[str, bool]:
         m = self.session.membrane
-        loading = m.normalization.loading_target
-        if not loading:
+        if not self.session.loading_label():
             return "Not normalised", True
         results = self.session.results().frame
+        loading = (
+            m.normalization.loading_target
+            if self.session.method("normalize")[0].needs_target
+            else ""
+        )
         named = [t.name for t in m.targets if t.named and t.name != loading]
         if named:
             summary = group_summary(results, m.plan, named[0], metric_of(results))

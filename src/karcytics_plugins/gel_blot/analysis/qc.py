@@ -8,15 +8,17 @@ Add a check by writing a function and appending it to ``CHECKS``.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import IntEnum
 
-from .model.image import BlotImage
+from .model.image import BlotImage, ImageRole
 from .model.membrane import Membrane
+from .model.placement import LOOSE_FIT_PX, PlaceMethod
 from .model.plan import LaneKind
 from .pipeline import Stage
-from .quantify import BandTable
+from .quantify import BandTable, LaneTotals
 
 #: Below this signal-to-noise a "band" may be noise.
 LOW_SNR = 3.0
@@ -44,6 +46,7 @@ class QCContext:
     image: BlotImage | None
     bands: BandTable | None
     normalizer_id: str
+    totals: LaneTotals | None = None
 
 
 Check = Callable[[QCContext], list[Issue]]
@@ -165,7 +168,7 @@ def normalization_choices(ctx: QCContext) -> list[Issue]:
                 Stage.NORMALIZE, Severity.INFO, "Choose the loading-control target to normalise by."
             )
         )
-    elif norm.loading_target and ctx.bands is not None:
+    elif ctx.normalizer_id == "loading_target" and norm.loading_target and ctx.bands is not None:
         lanes_with = set(
             ctx.bands.frame[ctx.bands.frame["target"] == norm.loading_target]["lane"].tolist()
         )
@@ -187,6 +190,79 @@ def normalization_choices(ctx: QCContext) -> list[Issue]:
     return issues
 
 
+def unplaced_images(ctx: QCContext) -> list[Issue]:
+    m = ctx.membrane
+    issues = []
+    for i in m.others():
+        entry = m.images[i]
+        if entry.placement is None:
+            issues.append(
+                Issue(
+                    Stage.IMAGES,
+                    Severity.WARNING,
+                    f"{entry.title} isn't lined up with the blot yet, so it isn't used.",
+                )
+            )
+        elif (
+            entry.placement.method == PlaceMethod.LANDMARKS
+            and entry.placement.residual > LOOSE_FIT_PX
+        ):
+            issues.append(
+                Issue(
+                    Stage.IMAGES,
+                    Severity.WARNING,
+                    f"{entry.title} lines up only to within {entry.placement.residual:.1f} px. "
+                    "Check the landmark pairs.",
+                )
+            )
+    return issues
+
+
+def total_protein(ctx: QCContext) -> list[Issue]:
+    m = ctx.membrane
+    if ctx.normalizer_id != "total_protein":
+        if m.placed(ImageRole.TOTAL_PROTEIN) and not m.normalization.loading_target:
+            return [
+                Issue(
+                    Stage.NORMALIZE,
+                    Severity.INFO,
+                    "A total-protein image is lined up: you can normalise to it.",
+                    fix="total_protein",
+                )
+            ]
+        return []
+    if ctx.totals is None:
+        return [
+            Issue(
+                Stage.NORMALIZE,
+                Severity.WARNING,
+                "Normalising to total protein needs a total-protein image lined up with the blot.",
+            )
+        ]
+    issues = []
+    outside = [i for i, v in ctx.totals.values.items() if math.isnan(v)]
+    if outside:
+        lanes = ", ".join(str(i + 1) for i in outside)
+        issues.append(
+            Issue(
+                Stage.NORMALIZE,
+                Severity.WARNING,
+                f"Lane {lanes} is outside the total-protein image, so it can't be normalised.",
+            )
+        )
+    if ctx.totals.clipped:
+        lanes = ", ".join(str(i + 1) for i in sorted(ctx.totals.clipped))
+        issues.append(
+            Issue(
+                Stage.NORMALIZE,
+                Severity.WARNING,
+                f"The total-protein stain is saturated in lane {lanes}, so its total is too low. "
+                "Use a shorter exposure of the stain.",
+            )
+        )
+    return issues
+
+
 CHECKS: list[Check] = [
     no_image,
     eight_bit,
@@ -198,6 +274,8 @@ CHECKS: list[Check] = [
     saturated_bands,
     faint_bands,
     normalization_choices,
+    unplaced_images,
+    total_protein,
 ]
 
 

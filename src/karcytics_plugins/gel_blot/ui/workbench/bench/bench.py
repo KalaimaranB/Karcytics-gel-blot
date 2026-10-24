@@ -15,15 +15,19 @@ profile) and Normalise (results). ``show_step`` sets all of that.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from karcytics_sdk.plugin import BioCaptionLabel
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QGridLayout, QStackedWidget, QWidget
 
 from ....analysis.session import BlotSession
 from ....analysis.steps import BY_ID, Step, StepId
+from ..line_up import LineUp
 from .blot_canvas import BlotCanvas
 from .column_views import ColumnProfile, PlanHeader, ResultsStrip
 from .lane_axis import LaneAxis
+from .membrane_views import ImageList, PlacePane
 from .panes import (
     CropPane,
     ImagePane,
@@ -56,7 +60,13 @@ _PANE_WIDTH = 330
 
 
 class Bench(QWidget):
-    def __init__(self, session: BlotSession, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        session: BlotSession,
+        line_up: LineUp,
+        add_image: Callable[[], None],
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self.selection = Selection(self)
         self.canvas = BlotCanvas()
@@ -74,10 +84,13 @@ class Bench(QWidget):
 
         s, sel, axis = session, self.selection, self.axis
         self.samples = SamplesPane(s, sel)
+        self.image_list = ImageList(s, add_image)
+        self.place = PlacePane(s, sel, line_up)
         self.panes: dict[StepId, Pane] = {
-            StepId.IMAGE: ImagePane(s, sel),
+            StepId.IMAGE: ImagePane(s, sel, self.image_list),
             StepId.STRAIGHTEN: StraightenPane(s, sel),
             StepId.CROP: CropPane(s, sel),
+            StepId.PLACE: self.place,
             StepId.LANES: LanesPane(s, sel),
             StepId.SAMPLES: self.samples,
             StepId.BACKGROUND: TracePane(s, sel, axis, "Lane profile"),
@@ -131,3 +144,6 @@ class Bench(QWidget):
         self.canvas.set_marks_visible(lanes_on, at >= BY_ID[StepId.BANDS].index)
         self.canvas.set_edges_editable(step.id == StepId.LANES)
         self.canvas.show_level_guides(step.id == StepId.STRAIGHTEN)
+        if step.id != StepId.PLACE:
+            self.canvas.show_points([])
+            self.canvas.show_blend(None)

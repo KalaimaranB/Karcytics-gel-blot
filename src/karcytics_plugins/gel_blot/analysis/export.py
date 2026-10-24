@@ -23,6 +23,7 @@ from karcytics_sdk.plugin.citations import methods_text, to_bibtex
 from .. import __version__
 from .derive import REGISTRIES
 from .groups import group_summary
+from .model.image import ImageEntry
 from .model.plan import LaneKind
 
 if TYPE_CHECKING:
@@ -206,12 +207,14 @@ def methods_frame(session: BlotSession) -> pd.DataFrame:
         if entry.crop is not None:
             c = entry.crop
             rows.append(("Crop", f"x {c.x}, y {c.y}, {c.width} × {c.height} px"))
+    for i in m.others():
+        rows += _other_image_rows(m.images[i])
     for family in REGISTRIES:
         method, params = session.method(family)
         settings = ", ".join(f"{k} = {v}" for k, v in params.items())
         rows.append((family.capitalize(), f"{method.label}{f' ({settings})' if settings else ''}"))
     norm = m.normalization
-    rows.append(("Loading control", norm.loading_target or "none"))
+    rows.append(("Normalised by", session.loading_label() or "nothing (raw signal)"))
     rows.append(
         (
             "Control lane",
@@ -220,6 +223,29 @@ def methods_frame(session: BlotSession) -> pd.DataFrame:
     )
     rows.append(("Methods", methods(session)))
     return pd.DataFrame(rows, columns=["item", "value"])
+
+
+def _other_image_rows(entry: ImageEntry) -> list[tuple[str, str]]:
+    """Another image of the membrane: what it is, its checksum and how it was lined up."""
+    label = entry.role.label
+    rows = [(label, entry.path)]
+    if Path(entry.path).is_file():
+        rows.append((f"{label} SHA-256", sha256(entry.path)))
+    if entry.exposure_s:
+        rows.append((f"{label} exposure", f"{entry.exposure_s:g} s"))
+    p = entry.placement
+    if p is None:
+        placed = "not lined up (not used)"
+    elif p.pairs:
+        placed = (
+            f"{len(p.pairs)} landmark pairs, RMS {p.residual:.2f} px, turned {p.rotation:+.2f}°, "
+            f"scaled {p.scale:.3f}×{', mirrored' if p.mirrored else ''}"
+        )
+    else:
+        dx, dy = p.shift
+        placed = f"same framing, shifted {dx:+.1f}, {dy:+.1f} px"
+    rows.append((f"{label} placement", placed))
+    return rows
 
 
 def qc_frame(session: BlotSession) -> pd.DataFrame:

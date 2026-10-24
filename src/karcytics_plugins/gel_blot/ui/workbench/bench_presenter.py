@@ -21,6 +21,7 @@ from ...analysis.steps import BY_ID, Step, StepId
 from .bench.bench import Bench
 from .bench.blot_canvas import Tool
 from .display import display_image
+from .line_up import LineUp
 
 #: A click this close (rows) to a band selects it.
 BAND_PICK_PX = 6
@@ -30,10 +31,13 @@ class BenchPresenter(QObject):
     hint = Signal(str)  # a line for the status bar
     rect_tool_used = Signal()  # a crop or exclusion was drawn; the tool can be released
 
-    def __init__(self, session: BlotSession, bench: Bench, parent: QObject | None = None) -> None:
+    def __init__(
+        self, session: BlotSession, bench: Bench, line_up: LineUp, parent: QObject | None = None
+    ) -> None:
         super().__init__(parent)
         self._session = session
         self._bench = bench
+        self._line_up = line_up
         self._shown_path = ""
         self._step: Step = BY_ID[StepId.IMAGE]
         canvas = bench.canvas
@@ -48,6 +52,8 @@ class BenchPresenter(QObject):
         canvas.rect_drawn.connect(self._on_rect)
         canvas.context_requested.connect(self._on_context)
         canvas.hovered.connect(self._on_hover)
+        canvas.point_clicked.connect(line_up.click_blot)
+        line_up.changed.connect(self._show_line_up)
         bench.header.plan_edited.connect(lambda plan: session.set_plan(plan))
         bench.header.factor_menu_requested.connect(self._on_factor_menu)
         bench.targets.target_clicked.connect(lambda t: bench.selection.select_target(t.name))
@@ -60,7 +66,10 @@ class BenchPresenter(QObject):
     def set_step(self, step: Step) -> None:
         self._step = step
         self._bench.show_step(step)
-        self._bench.canvas.set_tool(Tool.CROP if step.id == StepId.CROP else Tool.SELECT)
+        tools = {StepId.CROP: Tool.CROP, StepId.PLACE: Tool.POINT}
+        self._bench.canvas.set_tool(tools.get(step.id, Tool.SELECT))
+        if step.id == StepId.PLACE and self._line_up.index not in self._session.membrane.others():
+            self._line_up.choose(-1)
         self._fit_to_crop()
         self.hint.emit(step.hint)
         self._show_selection()
@@ -128,6 +137,10 @@ class BenchPresenter(QObject):
         pane = bench.pane
         if pane is not None:
             pane.refresh()
+        if self._step.id == StepId.IMAGE:
+            bench.image_list.refresh()
+        elif self._step.id == StepId.PLACE:
+            self._show_line_up()
         if self._step.id == StepId.LANES:
             self._show_columns()
         elif self._step.id == StepId.NORMALISE:
@@ -156,27 +169,44 @@ class BenchPresenter(QObject):
         m = self._session.membrane
         if results.empty or not target:
             return "<b>No results yet</b><br>Name a protein row, then choose its loading control."
-        if not m.normalization.loading_target:
+        loading = self._session.loading_label()
+        if not loading:
             return (
                 "<b>Not normalised yet</b><br>These are raw areas. Choose a loading control to "
                 "correct for how much was loaded in each lane."
             )
         summary = group_summary(results, m.plan, target, metric)
         if len(summary) < 2:
-            return f"<b>{target} ÷ {m.normalization.loading_target}</b><br>Add a factor in Name samples to compare groups."
+            return f"<b>{target} ÷ {loading}</b><br>Add a factor in Name samples to compare groups."
         first, last = summary.iloc[0], summary.iloc[-1]
         return (
             f"<b>{last['group']}: {last['ratio']:.2g}× {first['group']}</b><br>"
-            f"{target} ÷ {m.normalization.loading_target}, mean of {int(last['n'])} lanes vs. "
+            f"{target} ÷ {loading}, mean of {int(last['n'])} lanes vs. "
             f"{int(first['n'])}. Compare has the full table."
         )
+
+    def _show_line_up(self) -> None:
+        """The landmarks on the blot, the other image's pane and, when asked, the blend."""
+        if self._step.id != StepId.PLACE:
+            return
+        line_up, canvas = self._line_up, self._bench.canvas
+        waiting = line_up.on_blot is not None and line_up.on_image is None
+        canvas.show_points(line_up.blot_points(), pending=waiting)
+        placed = (
+            self._session.derive.placed(self._session.membrane, line_up.index)
+            if line_up.blend and line_up.index >= 0
+            else None
+        )
+        canvas.show_blend(placed.signal if placed is not None else None)
+        self._bench.place.refresh()
+        self.hint.emit(line_up.waiting_for if line_up.index >= 0 else self._step.hint)
 
     def _metric(self, results) -> str:
         if results.empty:
             return ""
         if results["fold_change"].notna().any():
             return "fold_change"
-        return "normalized" if self._session.membrane.normalization.loading_target else "area"
+        return "normalized" if self._session.loading_label() else "area"
 
     # ── Gestures ─────────────────────────────────────────────────────────
 

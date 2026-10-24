@@ -23,6 +23,7 @@ from skimage.transform import rotate
 from ..image_utils import auto_detect_rotation
 from . import signal
 from .geometry import Rect
+from .placement import Placement
 
 
 class ImageRole(StrEnum):
@@ -115,6 +116,7 @@ class ImageEntry:
     crop: Rect | None = None
     display: DisplayRange = DisplayRange()
     exclusions: tuple[Rect, ...] = ()
+    placement: Placement | None = None  # where it sits on the measured image (None: not yet)
 
     @property
     def title(self) -> str:
@@ -131,6 +133,7 @@ class ImageEntry:
             "crop": self.crop.to_dict() if self.crop else None,
             "display": [self.display.low, self.display.high],
             "exclusions": [r.to_dict() for r in self.exclusions],
+            "placement": self.placement.to_dict() if self.placement else None,
         }
 
     @classmethod
@@ -146,6 +149,7 @@ class ImageEntry:
             crop=Rect.from_dict(data["crop"]) if data.get("crop") else None,
             display=DisplayRange(float(low), float(high)),
             exclusions=tuple(Rect.from_dict(r) for r in data.get("exclusions", [])),
+            placement=Placement.from_dict(data["placement"]) if data.get("placement") else None,
         )
 
 

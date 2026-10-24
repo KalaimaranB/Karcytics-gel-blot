@@ -12,9 +12,11 @@ from typing import Protocol
 
 from .derive import Derivations
 from .model.bands import Band, Target
+from .model.exposure import exposure_seconds
 from .model.geometry import LaneGeometry, Rect
-from .model.image import DisplayRange, ImageEntry, Orientation, auto_orientation
+from .model.image import DisplayRange, ImageEntry, ImageRole, Orientation, auto_orientation
 from .model.membrane import Membrane
+from .model.placement import Pair, find_shift, fit_landmarks, framing, nudged
 from .pipeline import Stage
 from .stages.bands import snap_peak, window_around
 
@@ -110,6 +112,107 @@ class ImageCommands:
         entry = self._entry()
         return entry is not None and self._edit(
             "Clear exclusions", replace(entry, exclusions=()), redetect=False
+        )
+
+
+class MembraneImages:
+    """The other images of the membrane: adding them, their role and exposure, lining them up.
+
+    The measured image is the membrane's frame; every other image is used
+    only once it has a placement on it (see ``model.placement``).
+    """
+
+    def __init__(self, editor: Editor) -> None:
+        self._editor = editor
+
+    def _set(self, label: str, index: int, entry: ImageEntry) -> bool:
+        m = self._editor.membrane
+        if not 0 <= index < len(m.images):
+            return False
+        return self._editor.commit(label, m.with_entry(index, entry))
+
+    def add(self, path: str, role: ImageRole = ImageRole.TOTAL_PROTEIN) -> bool:
+        """Add the image at `path`; one framed like the measured image is lined up at once."""
+        m, derive = self._editor.membrane, self._editor.derive
+        if m.image is None or any(e.path == path for e in m.images):
+            return False
+        entry = ImageEntry(path=path, role=role, exposure_s=exposure_seconds(path))
+        added = replace(m, images=(*m.images, entry))
+        index = len(added.images) - 1
+        image, reference = derive.image_at(added, index), derive.image(added)
+        if image is not None and reference is not None and image.shape == reference.shape:
+            added = added.with_entry(index, replace(entry, placement=framing()))
+            entry = self._shifted(added, index) or entry
+            added = added.with_entry(index, entry)
+        elif image is not None:
+            added = added.with_entry(
+                index, replace(entry, orientation=auto_orientation(image, entry))
+            )
+        return self._editor.commit(f"Add {entry.title}", added)
+
+    def _shifted(self, m: Membrane, index: int) -> ImageEntry | None:
+        """Image `index` (same framing) with the shift that lays it over the measured image."""
+        derive = self._editor.derive
+        reference, own = derive.measured(m), derive.measured_at(m, index)
+        if reference is None or own is None:
+            return None
+        return replace(m.images[index], placement=find_shift(reference.signal, own.signal))
+
+    def remove(self, index: int) -> bool:
+        m = self._editor.membrane
+        if index == m.active or not 0 <= index < len(m.images):
+            return False
+        images = tuple(e for i, e in enumerate(m.images) if i != index)
+        active = m.active - (1 if index < m.active else 0)
+        return self._editor.commit(
+            f"Remove {m.images[index].title}", replace(m, images=images, active=active)
+        )
+
+    def set_role(self, index: int, role: ImageRole) -> bool:
+        m = self._editor.membrane
+        return 0 <= index < len(m.images) and self._set(
+            "Change image role", index, replace(m.images[index], role=role)
+        )
+
+    def set_exposure(self, index: int, seconds: float | None) -> bool:
+        m = self._editor.membrane
+        return 0 <= index < len(m.images) and self._set(
+            "Change exposure", index, replace(m.images[index], exposure_s=seconds)
+        )
+
+    def line_up_framing(self, index: int) -> bool:
+        """Treat image `index` as framed like the measured image, and find the small shift."""
+        m = self._editor.membrane
+        if index == m.active or not 0 <= index < len(m.images):
+            return False
+        m = m.with_entry(index, replace(m.images[index], placement=framing()))
+        entry = self._shifted(m, index)
+        return entry is not None and self._set("Line up (same framing)", index, entry)
+
+    def place(self, index: int, pairs: tuple[Pair, ...], stretch: bool = False) -> bool:
+        """Line image `index` up from landmark pairs; too few pairs leave it unplaced."""
+        m = self._editor.membrane
+        if index == m.active or not 0 <= index < len(m.images):
+            return False
+        return self._set(
+            "Line up (landmarks)",
+            index,
+            replace(m.images[index], placement=fit_landmarks(pairs, stretch)),
+        )
+
+    def nudge(self, index: int, dx: float, dy: float) -> bool:
+        """Move image `index`'s placement by (`dx`, `dy`) pixels on the membrane."""
+        m = self._editor.membrane
+        if not 0 <= index < len(m.images) or m.images[index].placement is None:
+            return False
+        entry = m.images[index]
+        assert entry.placement is not None
+        return self._set("Nudge", index, replace(entry, placement=nudged(entry.placement, dx, dy)))
+
+    def clear_placement(self, index: int) -> bool:
+        m = self._editor.membrane
+        return 0 <= index < len(m.images) and self._set(
+            "Clear placement", index, replace(m.images[index], placement=None)
         )
 
 

@@ -10,6 +10,7 @@ from karcytics_sdk.plugin.io import PluginConfig
 from karcytics_plugins.gel_blot import get_panel_class
 from karcytics_plugins.gel_blot.analysis.model.bands import Target, TargetRole
 from karcytics_plugins.gel_blot.analysis.model.geometry import Rect
+from karcytics_plugins.gel_blot.analysis.model.image import ImageRole
 from karcytics_plugins.gel_blot.analysis.steps import BY_ID, STEPS, StepId
 from karcytics_plugins.gel_blot.analysis.synthetic import make_blot, mw_to_y, sample_spec
 from karcytics_plugins.gel_blot.ui.workbench.bench.blot_canvas import Tool
@@ -160,6 +161,39 @@ def test_checklist_fixes_normalise_and_fill_the_strip(named):
     assert named.session.membrane.normalization.loading_target == "GAPDH"
     assert named.bench.strip._metric == "fold_change"
     assert named.bench.panes[StepId.NORMALISE].table.rowCount() == 6
+
+
+def test_the_sample_comes_with_a_lined_up_stain(sample):
+    m = sample.session.membrane
+    assert [e.role for e in m.images] == [ImageRole.SIGNAL, ImageRole.TOTAL_PROTEIN]
+    assert m.images[1].placement is not None
+    assert sample.bench.image_list.rows.count() == 2
+
+
+def test_clicking_pairs_on_both_images_lines_the_stain_up(sample):
+    sample.go_to(StepId.PLACE)
+    sample.line_up.clear()
+    assert sample.session.membrane.images[1].placement is None
+    canvas, other = sample.bench.canvas, sample.bench.place.canvas
+    assert canvas.tool == Tool.POINT
+    for x, y in ((60, 60), (380, 300), (200, 150)):
+        canvas.point_clicked.emit(x, y)
+        other.point_clicked.emit(x + 2, y)
+    placement = sample.session.membrane.images[1].placement
+    assert placement is not None and len(placement.pairs) == 3
+    assert placement.shift == pytest.approx((-2, 0), abs=0.01)
+    assert sample.bench.place.pairs.rowCount() == 3
+    sample.controls[StepId.PLACE].blend.click()
+    assert sample.line_up.blend
+
+
+def test_normalise_offers_the_stain(named):
+    named.go_to(StepId.NORMALISE)
+    combo = named.controls[StepId.NORMALISE].loading
+    combo.setCurrentIndex(combo.findData("total_protein"))
+    assert named.session.loading_label() == "total protein (sample_ponceau.tif)"
+    combo.setCurrentIndex(combo.findData("GAPDH"))
+    assert named.session.method("normalize")[0].id == "loading_target"
 
 
 def test_compare_shows_the_two_groups(named):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 from karcytics_sdk.plugin import array_to_pixmap
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 
 from ...analysis.session import BlotSession
@@ -27,3 +28,21 @@ def shown_image(session: BlotSession) -> np.ndarray | None:
 
 def pixmap(array: np.ndarray) -> QPixmap:
     return array_to_pixmap(array)
+
+
+def other_image(session: BlotSession, index: int) -> np.ndarray | None:
+    """Image `index` of the membrane in its own frame, grey 0–1, as the imager wrote it."""
+    measured = session.derive.measured_at(session.membrane, index)
+    if measured is None:
+        return None
+    return display_image(measured.signal, measured.dark_bands, 0.0, 1.0)
+
+
+def fitted_pixmap(array: np.ndarray, width: int, height: int) -> QPixmap:
+    """`array` (grey 0–1) as a pixmap fitted inside `width` × `height`."""
+    return pixmap(array).scaled(
+        width,
+        height,
+        Qt.AspectRatioMode.KeepAspectRatio,
+        Qt.TransformationMode.SmoothTransformation,
+    )

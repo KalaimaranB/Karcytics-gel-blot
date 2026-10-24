@@ -12,12 +12,15 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
+import numpy as np
+
 from .model.bands import Band
 from .model.geometry import Rect
-from .model.image import BlotImage, Measured, measure
+from .model.image import BlotImage, ImageEntry, ImageRole, Measured, measure
 from .model.membrane import Membrane
+from .model.placement import PlaceMethod, warp_onto
 from .pipeline import Stage
-from .quantify import LaneTrace, trace_lanes
+from .quantify import LaneTotals, LaneTrace, trace_lanes, whole_lanes
 from .stages import BACKGROUNDS, BAND_FINDERS, INTEGRATORS, LANE_FINDERS, NORMALIZERS, Registry
 
 #: Every method family, in pipeline order.
@@ -46,28 +49,90 @@ class Derivations:
         self._images: dict[str, BlotImage] = {}
         self._measured: dict[tuple[Any, ...], Measured] = {}
         self._traces: dict[tuple[Any, ...], list[LaneTrace]] = {}
+        self._placed: dict[tuple[Any, ...], Measured] = {}
+        self._totals: dict[tuple[Any, ...], LaneTotals] = {}
 
     def clear(self) -> None:
         self._images.clear()
         self._measured.clear()
         self._traces.clear()
+        self._placed.clear()
+        self._totals.clear()
 
     def image(self, m: Membrane) -> BlotImage | None:
-        entry = m.image
-        if entry is None:
+        """The measured image's pixels."""
+        return self.image_at(m, m.active)
+
+    def image_at(self, m: Membrane, index: int) -> BlotImage | None:
+        if not 0 <= index < len(m.images):
             return None
-        if entry.path not in self._images:
-            self._images[entry.path] = self._loader(entry.path)
-        return self._images[entry.path]
+        path = m.images[index].path
+        if path not in self._images:
+            self._images[path] = self._loader(path)
+        return self._images[path]
 
     def measured(self, m: Membrane) -> Measured | None:
-        entry, image = m.image, self.image(m)
-        if entry is None or image is None:
+        """The measured image's signal: the membrane's frame."""
+        return self.measured_at(m, m.active)
+
+    def entry_as_measured(self, m: Membrane, index: int) -> ImageEntry:
+        """Image `index` as it is measured: same-framed images follow the measured image's turn."""
+        entry, reference = m.images[index], m.image
+        placement = entry.placement
+        if (
+            index != m.active
+            and placement
+            and placement.method == PlaceMethod.FRAMING
+            and reference
+        ):
+            turned = replace(reference.orientation, dark_bands=entry.orientation.dark_bands)
+            return replace(entry, orientation=turned)
+        return entry
+
+    def measured_at(self, m: Membrane, index: int) -> Measured | None:
+        """Image `index`'s signal in its own (oriented) frame."""
+        image = self.image_at(m, index)
+        if image is None:
             return None
+        entry = self.entry_as_measured(m, index)
         key = (entry.path, entry.channel, entry.orientation)
         if key not in self._measured:
             self._measured[key] = measure(image, entry)
         return self._measured[key]
+
+    def placed(self, m: Membrane, index: int) -> Measured | None:
+        """Image `index` resampled onto the membrane (NaN where it doesn't cover it)."""
+        reference, own = self.measured(m), self.measured_at(m, index)
+        placement = m.images[index].placement if 0 <= index < len(m.images) else None
+        if reference is None or own is None or placement is None:
+            return None
+        if index == m.active:
+            return reference
+        entry = self.entry_as_measured(m, index)
+        shape = (int(reference.signal.shape[0]), int(reference.signal.shape[1]))
+        key = (entry.path, entry.channel, entry.orientation, placement, shape)
+        if key not in self._placed:
+            self._placed[key] = Measured(
+                signal=warp_onto(own.signal, placement, shape),
+                saturated=np.nan_to_num(warp_onto(own.saturated, placement, shape, order=0)) > 0.5,
+                dark_bands=own.dark_bands,
+            )
+        return self._placed[key]
+
+    def lane_totals(self, m: Membrane) -> LaneTotals | None:
+        """Whole-lane totals on the first lined-up total-protein image, if there is one."""
+        indices = m.placed(ImageRole.TOTAL_PROTEIN)
+        if not indices or not m.lanes.lanes:
+            return None
+        index = indices[0]
+        entry = self.entry_as_measured(m, index)
+        key = (entry.path, entry.channel, entry.orientation, entry.placement, m.lanes)
+        if key not in self._totals:
+            placed = self.placed(m, index)
+            if placed is None:
+                return None
+            self._totals[key] = whole_lanes(placed, m.lanes, index)
+        return self._totals[key]
 
     def traces(self, m: Membrane) -> list[LaneTrace]:
         measured, entry = self.measured(m), m.image
