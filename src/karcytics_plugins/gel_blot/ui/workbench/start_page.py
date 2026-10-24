@@ -12,7 +12,6 @@ from pathlib import Path
 
 import numpy as np
 from karcytics_sdk.plugin import (
-    BioCaptionLabel,
     BioScrollArea,
     ModuleCard,
     PrimaryButton,
@@ -22,7 +21,7 @@ from karcytics_sdk.plugin.io import PluginConfig
 from karcytics_sdk.plugin.theme_fallback import Colors, theme_manager
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from ...analysis.model.image import BlotImage
 from ...analysis.model.plan import LoadingPlan
@@ -31,12 +30,31 @@ from ...analysis.steps import GROUPS, steps_in
 from ...analysis.synthetic import sample_plan_rows, write_sample
 from .display import pixmap, shown_image
 from .journey import thumbnail
+from .widgets import caption
 
 RECENT_KEY = "recent_images"
 RECENT_LIMIT = 8
-RECENT_SHOWN = 3
+RECENT_SHOWN = 4
 _THUMB_ROWS = 120
-_MAX_WIDTH = 1180
+_MAX_WIDTH = 1560
+_STAGE_PICTURE = (520, 340)  # drawn this big, shown scaled to the room there is
+_STAGE_HEIGHTS = (130, 520)  # a stage picture's least and most height on screen
+
+#: One line per stage under its picture.
+STAGE_LINES = (
+    "Check the file, level the bands, crop to the membrane, line up a stain.",
+    "Frame each lane and say what is in it.",
+    "Subtract the background, box the bands, name the proteins.",
+    "Normalise, compare the groups, lay out the figure, export.",
+)
+
+#: What a finished blot gives, for the start page (each is an Export option).
+OUTPUTS = (
+    ("Excel workbook", "results, groups, bands, lanes, the methods and every QC check"),
+    ("Tidy CSV", "one row per lane and protein, ready for R, Python or Prism"),
+    ("Methods and references", "a paragraph for your paper, with BibTeX"),
+    ("A record of the raw data", "each image's checksum, how it was turned, cropped and lined up"),
+)
 
 TIPS = (
     ("Export the raw image", "A 16-bit TIFF straight from the imager. Screenshots and JPEGs squash the bright end."),
@@ -66,6 +84,39 @@ def image_preview(path: str) -> QPixmap | None:
     grey = image.grey()
     step = max(1, grey.shape[0] // _THUMB_ROWS)
     return pixmap(np.ascontiguousarray(grey[::step, ::step]))
+
+
+class StagePicture(QWidget):
+    """A stage pictured on the sample blot, scaled to fit the room it has."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setMinimumHeight(_STAGE_HEIGHTS[0])
+        self.setMaximumHeight(_STAGE_HEIGHTS[1])
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.picture: QPixmap | None = None
+        theme_manager.connect(self.update)
+
+    def set_picture(self, picture: QPixmap) -> None:
+        self.picture = picture
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(Colors.BG_MEDIUM))
+        painter.drawRoundedRect(QRectF(self.rect()), 8, 8)
+        if self.picture is not None:
+            scaled = self.picture.size().scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio)
+            x, y = (self.width() - scaled.width()) / 2, (self.height() - scaled.height()) / 2
+            painter.drawPixmap(
+                QRectF(x, y, scaled.width(), scaled.height()),
+                self.picture,
+                QRectF(self.picture.rect()),
+            )
+        painter.end()
 
 
 class MembraneDrop(QWidget):
@@ -110,8 +161,7 @@ class ImageCard(ModuleCard):
         self.picture.setAlignment(Qt.AlignmentFlag.AlignCenter)
         theme_manager.apply_style(self.picture, "background: {BG_MEDIUM}; border-radius: 5px;")
         self.title = QLabel(title)
-        self.text = BioCaptionLabel(text)
-        self.text.setWordWrap(True)
+        self.text = caption(text)
         self.chip = QLabel(chip)
         self.chip.setVisible(bool(chip))
         theme_manager.apply_style(
@@ -119,8 +169,7 @@ class ImageCard(ModuleCard):
         )
         theme_manager.apply_style(
             self.chip,
-            "color: {ACCENT_PRIMARY}; border: 1px solid {ACCENT_PRIMARY}; border-radius: 9px; "
-            "padding: 1px 8px; font-size: 10px; font-weight: 600; background: transparent;",
+            "color: {ACCENT_PRIMARY}; font-size: 11px; font-weight: 600; background: transparent;",
         )
         words = QVBoxLayout()
         words.setSpacing(2)
@@ -154,13 +203,14 @@ def _heading(text: str) -> QLabel:
     return label
 
 
-def _tips() -> ModuleCard:
+def _tips(items: tuple[tuple[str, str], ...] = TIPS, numbered: bool = True) -> ModuleCard:
     tips = ModuleCard()
     layout = QVBoxLayout(tips)
     layout.setContentsMargins(14, 12, 14, 12)
     layout.setSpacing(10)
-    for i, (head, body) in enumerate(TIPS, start=1):
-        tip = QLabel(f"<b>{i}. {head}</b><br>{body}")
+    for i, (head, body) in enumerate(items, start=1):
+        mark = f"{i}." if numbered else "✓"
+        tip = QLabel(f"<b>{mark} {head}</b><br>{body}")
         tip.setWordWrap(True)
         theme_manager.apply_style(tip, "color: {FG_SECONDARY}; background: transparent;")
         layout.addWidget(tip)
@@ -185,8 +235,11 @@ class StartPage(QWidget):
         columns.addLayout(self._build_main(), 6)
         columns.addLayout(self._build_side(), 5)
         holder = QWidget()
-        centred = QHBoxLayout(holder)
-        centred.addWidget(page)
+        centred = QHBoxLayout(holder)  # the page takes the width up to its cap, then centres
+        centred.addStretch(0)
+        centred.addWidget(page, 1)
+        centred.addStretch(0)
+        page.setMinimumHeight(560)
         scroll = BioScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(holder)
@@ -220,8 +273,7 @@ class StartPage(QWidget):
         column.addWidget(self._build_drop())
         column.addSpacing(14)
         column.addWidget(_heading("What happens next"))
-        column.addLayout(self._build_legend())
-        column.addStretch()
+        column.addLayout(self._build_legend(), 1)
         return column
 
     def _build_drop(self) -> ModuleCard:
@@ -238,10 +290,9 @@ class StartPage(QWidget):
             drop_title,
             "color: {FG_PRIMARY}; font-size: 16px; font-weight: 600; background: transparent;",
         )
-        drop_text = BioCaptionLabel(
+        drop_text = caption(
             "TIFF, PNG or JPEG. The raw 16-bit export from a ChemiDoc, iBright or Odyssey measures best."
         )
-        drop_text.setWordWrap(True)
         words = QVBoxLayout()
         words.addWidget(drop_title)
         words.addWidget(drop_text)
@@ -258,40 +309,47 @@ class StartPage(QWidget):
         return drop
 
     def _build_legend(self) -> QGridLayout:
+        """The four stages in a 2 × 2 grid, pictured on the sample blot; the pictures take the spare room."""
         legend = QGridLayout()
-        legend.setHorizontalSpacing(12)
-        self.legend_pictures: list[QLabel] = []
+        legend.setHorizontalSpacing(18)
+        legend.setVerticalSpacing(14)
+        self.legend_pictures: list[StagePicture] = []
         for g, name in enumerate(GROUPS):
-            picture = QLabel()
-            picture.setFixedHeight(96)
-            picture.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            theme_manager.apply_style(picture, "background: {BG_MEDIUM}; border-radius: 6px;")
+            picture = StagePicture()
             self.legend_pictures.append(picture)
             heading = QLabel(f"{g + 1} · {name}")
-            theme_manager.apply_style(heading, "color: {FG_PRIMARY}; font-weight: 600;")
-            steps = BioCaptionLabel("\n".join(s.name for s in steps_in(g)))
-            legend.addWidget(picture, 0, g)
-            legend.addWidget(heading, 1, g)
-            legend.addWidget(steps, 2, g, Qt.AlignmentFlag.AlignTop)
+            theme_manager.apply_style(
+                heading, "color: {FG_PRIMARY}; font-weight: 600; font-size: 14px;"
+            )
+            line = QLabel(STAGE_LINES[g])
+            line.setWordWrap(True)
+            theme_manager.apply_style(line, "color: {FG_SECONDARY};")
+            steps = caption("  ·  ".join(s.name for s in steps_in(g)))
+            cell = QVBoxLayout()
+            cell.setSpacing(4)
+            cell.addWidget(picture, 1)
+            cell.addSpacing(4)
+            cell.addWidget(heading)
+            cell.addWidget(line)
+            cell.addWidget(steps)
+            legend.addLayout(cell, g // 2, g % 2)
+        for i in range(2):
+            legend.setColumnStretch(i, 1)
+            legend.setRowStretch(i, 1)
         return legend
 
     def _build_side(self) -> QVBoxLayout:
-        """Recent blots, the sample, the Academy and the tips."""
+        """Recent blots, the sample and the tips."""
         self.recent_heading = _heading("Continue where you left off")
         self.recent_box = QVBoxLayout()
         self.recent_box.setSpacing(8)
         self.sample_card = ImageCard(
             "The sample blot",
-            "A made-up western: a ladder, control and LPS in triplicate, p-AKT and GAPDH.",
-            "Try it",
+            "A made-up western with its Ponceau stain: a ladder, control and LPS in triplicate, "
+            "p-AKT and GAPDH. Every step works on it.",
+            "Open ▸",
         )
         self.sample_card.clicked.connect(self.sample_requested)
-        academy = ImageCard(
-            "Gel & Blot Academy",
-            "Learn densitometry on the sample blot, step by step (coming later).",
-        )
-        academy.picture.setText("🎓")
-        academy.setEnabled(False)
         column = QVBoxLayout()
         column.setSpacing(10)
         column.addWidget(self.recent_heading)
@@ -299,10 +357,12 @@ class StartPage(QWidget):
         column.addSpacing(6)
         column.addWidget(_heading("New to Gel & Blot?"))
         column.addWidget(self.sample_card)
-        column.addWidget(academy)
         column.addSpacing(6)
         column.addWidget(_heading("For numbers you can trust"))
         column.addWidget(_tips())
+        column.addSpacing(6)
+        column.addWidget(_heading("What you take away"))
+        column.addWidget(_tips(OUTPUTS, numbered=False))
         column.addStretch()
         return column
 
@@ -315,7 +375,7 @@ class StartPage(QWidget):
         paths = recent_images()[:RECENT_SHOWN]
         self.recent_heading.setVisible(bool(paths))
         for path in paths:
-            card = ImageCard(Path(path).name, str(Path(path).parent))
+            card = ImageCard(Path(path).name, f"in {Path(path).parent.name}", "Open ▸")
             card.setToolTip(path)
             card.clicked.connect(lambda p=path: self.path_chosen.emit(p))
             self.recent_box.addWidget(card)
@@ -342,8 +402,7 @@ class StartPage(QWidget):
         shown = shown_image(session)
         for g, picture in enumerate(self.legend_pictures):
             bars = {lane: 1.0 + (lane % 2) for lane in range(1, 7)}
-            size = (max(picture.width(), 120), picture.height())
-            picture.setPixmap(thumbnail(shown, session.membrane, g, bars, size))
+            picture.set_picture(thumbnail(shown, session.membrane, g, bars, _STAGE_PICTURE))
         self.sample_card.set_picture(thumbnail(shown, session.membrane, 0))
         for card in self.recent_cards:
             card.set_picture(image_preview(card.toolTip()))

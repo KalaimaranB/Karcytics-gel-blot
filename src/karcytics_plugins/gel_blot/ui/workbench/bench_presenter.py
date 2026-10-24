@@ -51,7 +51,9 @@ class BenchPresenter(QObject):
         )
         canvas.rect_drawn.connect(self._on_rect)
         canvas.context_requested.connect(self._on_context)
-        canvas.hovered.connect(self._on_hover)
+        canvas.hovered.connect(lambda x, y: bench.selection.pointer.point(x, y))
+        canvas.pointer_left.connect(bench.selection.pointer.clear)
+        bench.selection.pointer.moved.connect(self._on_pointer)
         canvas.point_clicked.connect(line_up.click_blot)
         line_up.changed.connect(self._show_line_up)
         bench.header.plan_edited.connect(lambda plan: session.set_plan(plan))
@@ -257,14 +259,43 @@ class BenchPresenter(QObject):
             self._session.images.exclude(rect)
         self.rect_tool_used.emit()
 
-    def _on_hover(self, x: float, y: float) -> None:
-        lane = self._session.membrane.lanes.lane_at(x)
-        where = f"x {x:.0f}, y {y:.0f}"
+    def _on_pointer(self) -> None:
+        """Show the pointed spot on the blot and the pane, and say what is there."""
+        pointer, bench = self._bench.selection.pointer, self._bench
+        m = self._session.membrane
+        x, y = pointer.x, pointer.y
+        lanes = m.lanes
+        lane = lanes.lane_at(x) if x is not None else None
+        lanes_on = self._step.index >= BY_ID[StepId.LANES].index
+        box = None
+        if lane is not None and lanes_on:
+            geometry = lanes.lanes[lane]
+            box = Rect(geometry.left, lanes.top, geometry.width, lanes.bottom - lanes.top)
+        bench.canvas.show_pointer(x, y, box)
+        pane = bench.pane
+        if pane is not None:
+            pane.show_pointer()
         self.hint.emit(
-            f"{where} · {self._session.membrane.plan.lane_name(lane)}"
-            if lane is not None
-            else where
+            self._where(x, y, lane) if x is not None or y is not None else self._step.hint
         )
+
+    def _where(self, x: float | None, y: float | None, lane: int | None) -> str:
+        """The status line for the pointed spot: position, lane and signal there."""
+        parts = []
+        if x is not None:
+            parts.append(f"x {x:.0f}")
+        if y is not None:
+            parts.append(f"y {y:.0f}")
+        if lane is not None:
+            parts.append(self._session.membrane.plan.lane_name(lane))
+        measured = self._session.measured()
+        if measured is not None and x is not None and y is not None:
+            h, w = measured.signal.shape
+            if 0 <= int(y) < h and 0 <= int(x) < w:
+                value = measured.signal[int(y), int(x)]
+                clipped = " (saturated)" if measured.saturated[int(y), int(x)] else ""
+                parts.append(f"signal {value:.3f}{clipped}")
+        return "  ·  ".join(parts)
 
     def _on_context(self, x: float, y: float, where: QPoint) -> None:
         session = self._session

@@ -17,11 +17,23 @@ from .aligned import AlignedView
 from .lane_axis import LaneAxis
 
 ROW_HEIGHT = 20
+
+
+def _highlight() -> QColor:
+    """The tint over whatever the pointer is on."""
+    color = QColor(Colors.ACCENT_PRIMARY)
+    color.setAlpha(45)
+    return color
+
+
 LABEL_WIDTH = 64  # the width of the ruler below, so the row labels sit over it
 
 
 class PlanHeader(AlignedView):
     """The loading plan, one column per lane: name, kind, each factor, replicate. Click a cell to edit it."""
+
+    follows = "x"
+    pointer_start = LABEL_WIDTH
 
     plan_edited = Signal(object)  # LoadingPlan
     factor_menu_requested = Signal(str)  # a factor row's label was clicked
@@ -62,6 +74,7 @@ class PlanHeader(AlignedView):
                 Qt.AlignmentFlag.AlignVCenter,
                 title,
             )
+        pointed = self._pointed_lane()
         for lane in range(len(self._lanes)):
             spec = self._plan.spec(lane)
             for r, row in enumerate(rows):
@@ -79,6 +92,8 @@ class PlanHeader(AlignedView):
                 )
                 fill.setAlpha(110 if row == "Kind" else 255)
                 painter.fillRect(rect, fill)
+                if lane == pointed:
+                    painter.fillRect(rect, _highlight())
                 value = self._value(spec, row)
                 placeholder = not value and row == "Name"
                 painter.setPen(
@@ -93,6 +108,10 @@ class PlanHeader(AlignedView):
                     ),
                 )
 
+    def _pointed_lane(self) -> int | None:
+        x = self.axis.pointer.x
+        return None if x is None else self._lanes.lane_at(x)
+
     def _hit(self, point: QPointF) -> tuple[int, int] | None:
         for lane in range(len(self._lanes)):
             for r in range(len(self._rows())):
@@ -101,6 +120,7 @@ class PlanHeader(AlignedView):
         return None
 
     def mouseMoveEvent(self, event) -> None:
+        self.point_at(event)
         hit = self._hit(event.position())
         self.setCursor(Qt.CursorShape.IBeamCursor if hit else Qt.CursorShape.ArrowCursor)
         self.setToolTip(
@@ -163,6 +183,9 @@ class PlanHeader(AlignedView):
 class ResultsStrip(AlignedView):
     """One bar per lane for the selected target, under its lane. Saturated values are hatched and marked ≥."""
 
+    follows = "x"
+    pointer_start = LABEL_WIDTH
+
     def __init__(self, axis: LaneAxis, parent: QWidget | None = None) -> None:
         super().__init__(axis, parent)
         self.setFixedHeight(96)
@@ -208,6 +231,8 @@ class ResultsStrip(AlignedView):
             height = (base - 6) * value / top
             bar = QRectF((left + right - bar_width) / 2, base - height, bar_width, height)
             colour = QColor(Colors.ACCENT_PRIMARY)
+            if self.axis.pointer.x is not None and self._lanes.lane_at(self.axis.pointer.x) == lane:
+                painter.fillRect(QRectF(left, 2, right - left, base), _highlight())
             painter.fillRect(bar, colour)
             if saturated:
                 painter.fillRect(bar, QBrush(QColor(Colors.BG_DARKEST), Qt.BrushStyle.BDiagPattern))
@@ -221,6 +246,9 @@ class ResultsStrip(AlignedView):
 class ColumnProfile(AlignedView):
     """Signal summed down each column, under its column: lanes are hills, the gaps are dips."""
 
+    follows = "x"
+    pointer_start = LABEL_WIDTH
+
     def __init__(self, axis: LaneAxis, parent: QWidget | None = None) -> None:
         super().__init__(axis, parent)
         self.setFixedHeight(72)
@@ -233,13 +261,18 @@ class ColumnProfile(AlignedView):
 
     def paint(self, painter: QPainter) -> None:
         painter.setPen(QPen(QColor(Colors.FG_SECONDARY)))
-        painter.drawText(
-            QRectF(2, 4, LABEL_WIDTH - 4, 40), Qt.AlignmentFlag.AlignLeft, "Column\nprofile"
-        )
         if not self._values:
             return
         low, high = min(self._values), max(self._values)
         span = high - low or 1.0
+        for value, y in (
+            (high, 8.0),
+            (low, self.height() - 6.0),
+        ):  # the signal scale, top and bottom
+            painter.drawText(
+                QRectF(2, y - 7, LABEL_WIDTH - 6, 14), Qt.AlignmentFlag.AlignRight, f"{value:.2f}"
+            )
+        self._column_readout(painter, low, span)
         base, room = self.height() - 6, self.height() - 14
         step = max(1, len(self._values) // max(self.width(), 1))
         points = [
@@ -255,3 +288,16 @@ class ColumnProfile(AlignedView):
                 sx = self.axis.x_in(self, x)
                 if sx >= LABEL_WIDTH:
                     painter.drawLine(QPointF(sx, 4), QPointF(sx, base))
+
+    def _column_readout(self, painter: QPainter, low: float, span: float) -> None:
+        """The value under the pointer, beside its line."""
+        x = self.axis.pointer.x
+        if x is None or not 0 <= int(x) < len(self._values):
+            return
+        at = self.axis.x_in(self, x)
+        if at < LABEL_WIDTH:
+            return
+        painter.save()
+        painter.setPen(QPen(QColor(Colors.FG_PRIMARY)))
+        painter.drawText(QPointF(at + 4, 12), f"x {x:.0f} · {self._values[int(x)]:.3f}")
+        painter.restore()

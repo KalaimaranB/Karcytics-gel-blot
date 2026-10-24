@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 
 from karcytics_sdk.plugin import BioCaptionLabel, BioTableWidget, SecondaryButton
-from karcytics_sdk.plugin.theme_fallback import theme_manager
+from karcytics_sdk.plugin.theme_fallback import Colors, theme_manager
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFrame,
@@ -17,6 +18,47 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+
+def themed(template: str) -> str:
+    """`template` with every ``{TOKEN}`` replaced by the current theme's colour."""
+    return re.sub(r"\{([A-Z_]+)\}", lambda m: str(getattr(Colors, m.group(1))), template)
+
+
+def caption(text: str = "") -> QLabel:
+    """Quiet secondary text that is safe inside any card (its background stays transparent).
+
+    The SDK's caption label paints the background of whatever frame style it
+    sits in, which shows as a dark box inside a card.
+    """
+    label = QLabel(text)
+    label.setWordWrap(True)
+    theme_manager.apply_style(
+        label, "color: {FG_SECONDARY}; font-size: 11px; background: transparent;"
+    )
+    return label
+
+
+class StyledButton(SecondaryButton):
+    """A secondary button with its own look, kept when the theme changes.
+
+    The SDK button re-applies its standard style on every theme change, which
+    would undo a style set from outside (padding then hides a small button's
+    label), so the look is applied from the button's own theme hook.
+    """
+
+    _look = ""
+
+    def set_look(self, template: str) -> None:
+        """Use `template` (a QSS template with ``{TOKEN}`` colours) from now on."""
+        self._look = template
+        self._apply_theme_styles()
+
+    def _apply_theme_styles(self) -> None:
+        if not self._look:
+            super()._apply_theme_styles()
+            return
+        self.setStyleSheet(themed(self._look))
 
 
 def clear_layout(layout) -> None:

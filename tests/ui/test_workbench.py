@@ -64,6 +64,7 @@ def _window(kda: float) -> tuple[int, int]:
 
 def test_the_panel_starts_on_the_start_page(panel):
     assert panel.pages.currentWidget() is panel.start
+    assert len(panel.start.legend_pictures) == 4
 
 
 def test_the_sample_opens_on_the_first_step_with_lanes_and_bands(sample):
@@ -194,6 +195,35 @@ def test_normalise_offers_the_stain(named):
     assert named.session.loading_label() == "total protein (sample_ponceau.tif)"
     combo.setCurrentIndex(combo.findData("GAPDH"))
     assert named.session.method("normalize")[0].id == "loading_target"
+
+
+def test_pointing_at_the_blot_marks_the_same_spot_everywhere(sample):
+    sample.go_to(StepId.LANES)
+    pointer = sample.bench.selection.pointer
+    lane = sample.session.membrane.lanes.lanes[2]
+    sample.bench.canvas.hovered.emit(lane.centre, 210.0)
+    assert (pointer.x, pointer.y) == (lane.centre, 210.0)
+    assert sample.bench.panes[StepId.LANES].across.marker == lane.centre
+    assert (
+        "signal" in sample.hint.text()
+        and sample.session.membrane.plan.lane_name(2) in sample.hint.text()
+    )
+    sample.bench.canvas.pointer_left.emit()
+    assert pointer.x is None and pointer.y is None
+
+
+def test_pointing_at_a_table_row_points_at_its_lane(sample):
+    sample.go_to(StepId.LANES)
+    pane = sample.bench.panes[StepId.LANES]
+    pane.table.cellEntered.emit(3, 0)
+    assert sample.bench.selection.pointer.x == sample.session.membrane.lanes.lanes[3].centre
+    assert pane.pointed_lane() == 3
+
+
+def test_the_toolbar_keeps_its_look_when_the_theme_changes(panel):
+    for b in panel.bar.tools.values():
+        b._apply_theme_styles()  # what the SDK button does on every theme change
+        assert "padding: 0px" in b.styleSheet()
 
 
 def test_compare_shows_the_two_groups(named):

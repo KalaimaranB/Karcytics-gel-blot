@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from karcytics_sdk.plugin.theme_fallback import theme_manager
+from karcytics_sdk.plugin.theme_fallback import Colors, theme_manager
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QGridLayout, QLabel, QWidget
 
@@ -41,7 +41,7 @@ class ChecklistView(QWidget):
                 "font-size: 10px; font-weight: 700;",
             )
             fix = (
-                f' &nbsp;<a href="{item.fix}" style="text-decoration:none"><b>{item.fix_label}</b></a>'
+                f' &nbsp;<a href="{item.fix}" style="text-decoration:none; color:{Colors.ACCENT_PRIMARY}"><b>{item.fix_label}</b></a>'
                 if item.fix and item.fix_label
                 else ""
             )

@@ -11,7 +11,6 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import numpy as np
-from karcytics_sdk.plugin import SecondaryButton
 from karcytics_sdk.plugin.theme_fallback import Colors, theme_manager
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
@@ -28,6 +27,7 @@ from ...analysis.model.membrane import Membrane
 from ...analysis.steps import GROUPS, STEPS, StepId, steps_in
 from .display import pixmap
 from .progress import StepState
+from .widgets import StyledButton
 
 THUMB_W, THUMB_H = 64, 44
 _THUMB_MAX_ROWS = 160  # rows kept when shrinking the image for a thumbnail
@@ -131,7 +131,7 @@ class GroupCard(QFrame):
         self.name = QLabel(GROUPS[group])
         self.status = QLabel("")
         self.status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.buttons: dict[StepId, SecondaryButton] = {}
+        self.buttons: dict[StepId, StyledButton] = {}
         top = QHBoxLayout()
         top.setSpacing(6)
         top.addWidget(self.number)
@@ -143,7 +143,7 @@ class GroupCard(QFrame):
         subs.setVerticalSpacing(0)
         subs.setColumnStretch(2, 1)
         for i, step in enumerate(steps_in(group)):
-            b = SecondaryButton(step.name)
+            b = StyledButton(step.name)
             b.setToolTip(step.title)
             b.clicked.connect(lambda _=False, s=step.index: self.step_clicked.emit(s))
             self.buttons[step.id] = b
@@ -209,8 +209,7 @@ class GroupCard(QFrame):
                 style = "background: transparent; color: {ACCENT_SUCCESS};"
             else:
                 style = "background: transparent; color: {FG_SECONDARY};"
-            theme_manager.apply_style(
-                b,
+            b.set_look(
                 f"QPushButton {{ {style} border: none; border-radius: 5px; padding: 1px 6px; font-size: 11px; }}",
             )
 
@@ -234,14 +233,13 @@ class StepBar(QWidget):
         divider.setFixedWidth(1)
         theme_manager.apply_style(divider, "background: {BORDER};")
         layout.addWidget(divider)
-        self.tools: dict[str, SecondaryButton] = {}
+        self.tools: dict[str, StyledButton] = {}
         for text, tip, run in tools:
-            b = SecondaryButton(text)
+            b = StyledButton(text)
             b.setToolTip(tip)
             b.setAccessibleName(tip)
             b.setFixedSize(34, 34)
-            theme_manager.apply_style(
-                b,
+            b.set_look(
                 "QPushButton { padding: 0px; font-size: 15px; color: {FG_PRIMARY}; background: {BG_MEDIUM}; "
                 "border: 1px solid {BORDER}; border-radius: 8px; } QPushButton:hover { border-color: {ACCENT_PRIMARY}; }",
             )

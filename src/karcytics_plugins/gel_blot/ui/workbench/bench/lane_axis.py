@@ -3,7 +3,8 @@
 The plan header and results strip sit above and below the canvas and
 follow its columns; the ruler, target column and lane trace sit beside it
 and follow its rows. They all ask the axis, which reads the canvas's
-current zoom and pan, and repaint when it says ``changed``.
+current zoom and pan, and repaint when it says ``changed``. The axis also
+carries the shared pointer, so each of them marks the spot being pointed at.
 """
 
 from __future__ import annotations
@@ -11,13 +12,18 @@ from __future__ import annotations
 from PySide6.QtCore import QObject, QPoint, QPointF, Signal
 from PySide6.QtWidgets import QGraphicsView, QWidget
 
+from .selection import Pointer
+
 
 class LaneAxis(QObject):
     changed = Signal()
 
-    def __init__(self, view: QGraphicsView, parent: QObject | None = None) -> None:
+    def __init__(
+        self, view: QGraphicsView, pointer: Pointer, parent: QObject | None = None
+    ) -> None:
         super().__init__(parent)
         self._view = view
+        self.pointer = pointer  # where the user points, shown by every aligned view
 
     def x_in(self, widget: QWidget, image_x: float) -> float:
         """The x, in `widget`'s coordinates, of image column `image_x`."""

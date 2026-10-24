@@ -59,6 +59,7 @@ class BlotCanvas(ImageView):
     edge_moved = Signal(int, str, float)  # lane, "left"/"right", new x
     context_requested = Signal(float, float, QPoint)  # image x, y, global position
     point_clicked = Signal(float, float)  # Tool.POINT: image x, y
+    pointer_left = Signal()  # the mouse left the blot
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -149,6 +150,37 @@ class BlotCanvas(ImageView):
             label.setFlag(QGraphicsSimpleTextItem.GraphicsItemFlag.ItemIgnoresTransformations)
             label.setPos(x + reach, y - 2 * reach)
             self.add_to_layer("points", label)
+
+    def show_pointer(self, x: float | None, y: float | None, lane: Rect | None) -> None:
+        """Where the user points, from any view: a crosshair, and the lane under it tinted."""
+        self.clear_layer("pointer")
+        if not self.has_image or (x is None and y is None):
+            return
+        self.layer("pointer", z=9)
+        rect = self.image_rect
+        if lane is not None:
+            fill = QColor(Colors.ACCENT_PRIMARY)
+            fill.setAlpha(28)
+            box = QGraphicsRectItem(QRectF(lane.x, lane.y, lane.width, lane.height))
+            box.setPen(QPen(Qt.PenStyle.NoPen))
+            box.setBrush(QBrush(fill))
+            self.add_to_layer("pointer", box)
+        color = QColor(Colors.ACCENT_PRIMARY)  # visible on a light membrane and a dark one
+        color.setAlpha(200)
+        pen = QPen(color, 1, Qt.PenStyle.DashLine)
+        pen.setCosmetic(True)
+        lines = []
+        if x is not None:
+            lines.append(QGraphicsLineItem(x, rect.top(), x, rect.bottom()))
+        if y is not None:
+            lines.append(QGraphicsLineItem(rect.left(), y, rect.right(), y))
+        for line in lines:
+            line.setPen(pen)
+            self.add_to_layer("pointer", line)
+
+    def leaveEvent(self, event) -> None:
+        self.pointer_left.emit()
+        super().leaveEvent(event)
 
     def show_blend(self, signal: np.ndarray | None) -> None:
         """Another image laid over the blot in the accent colour, to check it lines up."""

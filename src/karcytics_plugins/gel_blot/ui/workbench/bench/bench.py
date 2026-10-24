@@ -70,7 +70,7 @@ class Bench(QWidget):
         super().__init__(parent)
         self.selection = Selection(self)
         self.canvas = BlotCanvas()
-        self.axis = LaneAxis(self.canvas, self)
+        self.axis = LaneAxis(self.canvas, self.selection.pointer, self)
         self.canvas.view_changed.connect(self.axis.changed)
         self.header = PlanHeader(self.axis)
         self.ruler = SizeRuler(self.axis)
@@ -115,7 +115,7 @@ class Bench(QWidget):
         grid.addWidget(self.ruler, 1, 0)
         grid.addWidget(self.canvas, 1, 1)
         grid.addWidget(self.targets, 1, 2)
-        grid.addWidget(self.beside, 1, 3)
+        grid.addWidget(self.beside, 0, 3, 2, 1)  # from the top: no gap beside the plan header
         grid.addWidget(self.strips, 2, 0, 1, 2)
         grid.addWidget(self.strip_note, 2, 2, 1, 2)
         grid.setColumnStretch(1, 3)

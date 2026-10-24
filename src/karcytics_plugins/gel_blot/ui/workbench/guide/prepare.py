@@ -129,8 +129,10 @@ class StraightenControls(StepControls):
         self.box.addWidget(row(self.slider, self.angle, stretch=False))
         images = session.images
         self.box.addWidget(
+            button("Auto-straighten", "Find the tilt from the bands", images.auto_orient)
+        )
+        self.box.addWidget(
             row(
-                button("Auto-straighten", "Find the tilt from the bands", images.auto_orient),
                 button("⟲ 90°", "Turn a quarter anticlockwise", lambda: images.turn(1)),
                 button("⟳ 90°", "Turn a quarter clockwise", lambda: images.turn(3)),
             )

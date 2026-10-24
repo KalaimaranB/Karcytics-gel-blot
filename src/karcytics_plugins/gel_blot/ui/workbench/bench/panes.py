@@ -9,18 +9,20 @@ hands its edits back as a new loading plan, and the membrane's image list
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 
 import numpy as np
 from karcytics_sdk.plugin import BioCaptionLabel, BioComboBox, BioTableWidget
-from karcytics_sdk.plugin.theme_fallback import Colors, theme_manager
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from karcytics_sdk.plugin.theme_fallback import Colors
+from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QHeaderView, QLabel, QTableWidgetItem, QVBoxLayout, QWidget
 
 from ....analysis.model.plan import LaneKind
 from ....analysis.session import BlotSession
 from ..display import pixmap, shown_image
 from ..widgets import ComingCard, Facts, PaneHeader, Placeholder, fit_rows, make_table, table_cell
+from .charts import AcrossView, HeightsView, HistogramView, LoadingView, LoupeView
 from .lane_axis import LaneAxis
 from .selection import Selection
 from .side_views import LaneTraceView
@@ -32,78 +34,62 @@ ACROSS_PAD = 10  # columns shown either side of the lane in the across-lane prof
 
 
 class Pane(QWidget):
-    """A pane beside the blot. Subclasses fill ``body`` and draw in ``refresh``."""
+    """A pane beside the blot. Subclasses fill ``body``, draw in ``refresh`` and mark the pointer
+    in ``show_pointer``; ``link_rows`` makes a table's rows point at their lanes on the blot.
+    """
 
     def __init__(self, session: BlotSession, selection: Selection, parent: QWidget | None = None):
         super().__init__(parent)
         self.session = session
         self.selection = selection
+        self.pointer = selection.pointer
         self.body = QVBoxLayout(self)
         self.body.setContentsMargins(12, 0, 6, 0)
         self.body.setSpacing(6)
+        self._row_lanes: dict[BioTableWidget, Callable[[int], int | None]] = {}
 
     def refresh(self) -> None:
         raise NotImplementedError
 
+    def show_pointer(self) -> None:
+        """Mark where the shared pointer is (most panes have nothing to mark)."""
 
-class _Painted(QWidget):
-    """A small chart drawn with the theme's colours; subclasses paint in ``draw``."""
+    def pointed_lane(self) -> int | None:
+        x = self.pointer.x
+        return None if x is None else self.session.membrane.lanes.lane_at(x)
 
-    def __init__(self, height: int, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setFixedHeight(height)
-        theme_manager.connect(self.update)
+    def link_rows(self, table: BioTableWidget, lane_of: Callable[[int], int | None]) -> None:
+        """Pointing at a row of `table` points at its lane (`lane_of(row)`) on the blot."""
+        self._row_lanes[table] = lane_of
+        table.setMouseTracking(True)
+        table.cellEntered.connect(lambda r, _c, t=table: self._point_row(t, r))
+        table.viewport().installEventFilter(self)
 
-    def paintEvent(self, event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(QColor(Colors.BORDER)))
-        painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
-        self.draw(painter, QRectF(self.rect()).adjusted(8, 8, -8, -8))
-        painter.end()
+    def _point_row(self, table: BioTableWidget, row: int) -> None:
+        lane = self._row_lanes[table](row)
+        lanes = self.session.membrane.lanes.lanes
+        if lane is not None and 0 <= lane < len(lanes):
+            self.pointer.point(lanes[lane].centre, None)
 
-    def draw(self, painter: QPainter, area: QRectF) -> None:
-        raise NotImplementedError
+    def mark_rows(self, table: BioTableWidget) -> None:
+        """Tint the row of `table` whose lane the pointer is on."""
+        lane_of, pointed = self._row_lanes[table], self.pointed_lane()
+        tint = QColor(Colors.ACCENT_PRIMARY)
+        tint.setAlpha(45)
+        for r in range(table.rowCount()):
+            on = pointed is not None and lane_of(r) == pointed
+            for c in range(table.columnCount()):
+                item = table.item(r, c)
+                if item is not None:
+                    item.setBackground(tint if on else QColor(0, 0, 0, 0))
+
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() == QEvent.Type.Leave:
+            self.pointer.clear()
+        return False
 
 
 # ── Check image ──────────────────────────────────────────────────────────
-
-
-class HistogramView(_Painted):
-    """How many pixels have each signal, on a log scale; the saturated end in red."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(160, parent)
-        self._counts = np.zeros(HISTOGRAM_BINS)
-        self._saturated = 0
-
-    def set_counts(self, counts: np.ndarray, saturated: int) -> None:
-        self._counts, self._saturated = counts, saturated
-        self.update()
-
-    def draw(self, painter: QPainter, area: QRectF) -> None:
-        logs = np.log10(self._counts + 1)
-        top = float(logs.max()) or 1.0
-        plot = area.adjusted(0, 0, 0, -16)
-        width = plot.width() / len(logs)
-        for i, value in enumerate(logs):
-            height = plot.height() * float(value) / top
-            last = i == len(logs) - 1
-            color = QColor(
-                Colors.ACCENT_DANGER if last and self._saturated else Colors.ACCENT_PRIMARY
-            )
-            color.setAlpha(200)
-            painter.fillRect(
-                QRectF(plot.left() + i * width, plot.bottom() - height, max(width - 1, 1), height),
-                color,
-            )
-        painter.setPen(QPen(QColor(Colors.FG_SECONDARY)))
-        painter.drawText(
-            area, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft, "background"
-        )
-        painter.drawText(
-            area, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignRight, "strongest signal →"
-        )
 
 
 class ImagePane(Pane):
@@ -121,8 +107,8 @@ class ImagePane(Pane):
         if images is not None:
             self.body.addWidget(images)
         self.body.addWidget(PaneHeader("Signal histogram", "every pixel · log scale"))
-        self.histogram = HistogramView()
-        self.body.addWidget(self.histogram)
+        self.histogram = HistogramView(HISTOGRAM_BINS)
+        self.body.addWidget(self.histogram, 1)
         self.facts = Facts()
         self.body.addWidget(self.facts)
         self.body.addWidget(
@@ -131,7 +117,6 @@ class ImagePane(Pane):
                 "higher than the file can hold. Use a shorter exposure if you can."
             )
         )
-        self.body.addStretch()
 
     def refresh(self) -> None:
         image, measured, entry = (
@@ -161,6 +146,15 @@ class ImagePane(Pane):
             ]
         )
 
+    def show_pointer(self) -> None:
+        measured, x, y = self.session.measured(), self.pointer.x, self.pointer.y
+        value = None
+        if measured is not None and x is not None and y is not None:
+            h, w = measured.signal.shape
+            if 0 <= int(y) < h and 0 <= int(x) < w:
+                value = float(measured.signal[int(y), int(x)])
+        self.histogram.set_marker(value)
+
 
 # ── Straighten ───────────────────────────────────────────────────────────
 
@@ -172,67 +166,12 @@ def busiest_row(signal: np.ndarray) -> int:
     return margin + int(np.argmax(means[margin:-margin])) if len(means) > 2 * margin else 0
 
 
-class LoupeView(_Painted):
-    """One band row of the image, stretched vertically, with a level line through it."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(2 * LOUPE_HALF_ROWS * LOUPE_STRETCH + 16, parent)
-        self._image: np.ndarray | None = None
-
-    def set_rows(self, image: np.ndarray | None) -> None:
-        self._image = image
-        self.update()
-
-    def draw(self, painter: QPainter, area: QRectF) -> None:
-        if self._image is None:
-            return
-        painter.drawPixmap(area, pixmap(self._image), QRectF(pixmap(self._image).rect()))
-        painter.setPen(QPen(QColor(Colors.ACCENT_PRIMARY), 1.5))
-        middle = area.center().y()
-        painter.drawLine(QPointF(area.left(), middle), QPointF(area.right(), middle))
-
-
-class HeightsView(_Painted):
-    """The busiest band row's height in each lane: a flat line means the blot is level."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(110, parent)
-        self._offsets: list[float] = []
-
-    def set_offsets(self, offsets: list[float]) -> None:
-        self._offsets = offsets
-        self.update()
-
-    def draw(self, painter: QPainter, area: QRectF) -> None:
-        middle = area.center().y()
-        pen = QPen(QColor(Colors.ACCENT_PRIMARY), 1, Qt.PenStyle.DashLine)
-        painter.setPen(pen)
-        painter.drawLine(QPointF(area.left(), middle), QPointF(area.right(), middle))
-        painter.setPen(QPen(QColor(Colors.FG_SECONDARY)))
-        if len(self._offsets) < 2:
-            painter.drawText(
-                area, Qt.AlignmentFlag.AlignCenter, "Bands are found after straightening"
-            )
-            return
-        spread = max(self._offsets) - min(self._offsets)
-        scale = (area.height() / 2 - 10) / max(abs(v) for v in self._offsets) if spread else 0.0
-        color = QColor(Colors.ACCENT_SUCCESS if spread <= 3 else Colors.ACCENT_WARNING)
-        painter.setBrush(color)
-        painter.setPen(Qt.PenStyle.NoPen)
-        step = area.width() / (len(self._offsets) - 1)
-        for i, value in enumerate(self._offsets):
-            painter.drawEllipse(QPointF(area.left() + i * step, middle + value * scale), 4, 4)
-        painter.setPen(QPen(QColor(Colors.FG_SECONDARY)))
-        text = "level" if spread <= 3 else f"{spread:.0f} px between the highest and lowest band"
-        painter.drawText(area, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft, text)
-
-
 class StraightenPane(Pane):
     def __init__(self, session: BlotSession, selection: Selection, parent: QWidget | None = None):
         super().__init__(session, selection, parent)
         self.header = PaneHeader("Zoom on one band row", "the bands should sit on the line")
         self.body.addWidget(self.header)
-        self.loupe = LoupeView()
+        self.loupe = LoupeView(2 * LOUPE_HALF_ROWS * LOUPE_STRETCH + 16)
         self.body.addWidget(self.loupe)
         self.body.addWidget(
             BioCaptionLabel(
@@ -242,8 +181,7 @@ class StraightenPane(Pane):
         self.body.addSpacing(8)
         self.body.addWidget(PaneHeader("Band height, lane by lane", "flat means level"))
         self.heights = HeightsView()
-        self.body.addWidget(self.heights)
-        self.body.addStretch()
+        self.body.addWidget(self.heights, 1)
 
     def refresh(self) -> None:
         shown, measured = shown_image(self.session), self.session.measured()
@@ -268,6 +206,10 @@ class StraightenPane(Pane):
         ]
         median = float(np.median(positions)) if positions else 0.0
         self.heights.set_offsets([p - median for p in positions])
+
+    def show_pointer(self) -> None:
+        lane = self.pointed_lane()
+        self.heights.set_marker(None if lane is None else lane + 1)
 
 
 # ── Crop ─────────────────────────────────────────────────────────────────
@@ -311,63 +253,28 @@ class CropPane(Pane):
 # ── Find lanes ───────────────────────────────────────────────────────────
 
 
-class AcrossView(_Painted):
-    """The selected lane's signal from left to right, with its frame's edges dashed."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(130, parent)
-        self._values = np.zeros(0)
-        self._edges: tuple[float, float] = (0.0, 0.0)
-
-    def set_profile(self, values: np.ndarray, edges: tuple[float, float]) -> None:
-        self._values, self._edges = values, edges
-        self.update()
-
-    def draw(self, painter: QPainter, area: QRectF) -> None:
-        values = self._values
-        if len(values) < 2:
-            painter.setPen(QPen(QColor(Colors.FG_SECONDARY)))
-            painter.drawText(area, Qt.AlignmentFlag.AlignCenter, "Click a lane to check its edges")
-            return
-        low, high = float(values.min()), float(values.max())
-        span = high - low or 1.0
-
-        def x(i: float) -> float:
-            return area.left() + area.width() * i / (len(values) - 1)
-
-        path = QPainterPath(QPointF(x(0), area.bottom()))
-        for i, v in enumerate(values):
-            path.lineTo(QPointF(x(i), area.bottom() - area.height() * (float(v) - low) / span))
-        path.lineTo(QPointF(x(len(values) - 1), area.bottom()))
-        fill = QColor(Colors.ACCENT_PRIMARY)
-        fill.setAlpha(50)
-        painter.fillPath(path, fill)
-        painter.setPen(QPen(QColor(Colors.ACCENT_PRIMARY), 1.5))
-        painter.drawPath(path)
-        painter.setPen(QPen(QColor(Colors.ACCENT_WARNING), 1.2, Qt.PenStyle.DashLine))
-        for edge in self._edges:
-            painter.drawLine(QPointF(x(edge), area.top()), QPointF(x(edge), area.bottom()))
-
-
 class LanesPane(Pane):
     def __init__(self, session: BlotSession, selection: Selection, parent: QWidget | None = None):
         super().__init__(session, selection, parent)
         self.body.addWidget(PaneHeader("Lanes found", "edges in pixels · drag them on the blot"))
         self.table = make_table(["Lane", "Left", "Right", "Width"])
         self.table.cellClicked.connect(lambda r, _c: self.selection.select(r, None))
+        self.link_rows(self.table, lambda r: r)
         self.body.addWidget(self.table)
         self.across_header = PaneHeader("Across the lane", "")
         self.body.addSpacing(6)
         self.body.addWidget(self.across_header)
         self.across = AcrossView()
-        self.body.addWidget(self.across)
+        self.across.pointed.connect(
+            lambda x: self.pointer.point(x, None) if x is not None else self.pointer.clear()
+        )
+        self.body.addWidget(self.across, 1)
         self.body.addWidget(
             BioCaptionLabel(
                 "The dashed edges should sit where the signal falls back to the background, "
                 "not inside the band. Click another lane to check it."
             )
         )
-        self.body.addStretch()
 
     def refresh(self) -> None:
         m = self.session.membrane
@@ -384,7 +291,7 @@ class LanesPane(Pane):
         )
         measured = self.session.measured()
         if measured is None or not lanes or selected >= len(lanes):
-            self.across.set_profile(np.zeros(0), (0, 0))
+            self.across.set_profile(np.zeros(0), 0, (0, 0))
             return
         self.table.selectRow(selected)
         lane = lanes[selected]
@@ -393,9 +300,14 @@ class LanesPane(Pane):
             min(measured.signal.shape[1], lane.right + ACROSS_PAD),
         )
         values = measured.signal[m.lanes.top : m.lanes.bottom, left:right].mean(axis=0)
-        self.across.set_profile(values, (lane.left - left, lane.right - left))
+        self.across.set_profile(values, left, (lane.left, lane.right))
         self.across_header.title.setText(f"Across {m.plan.lane_name(selected)}")
         self.across_header.set_note("signal from left to right · the frame's edges are dashed")
+        self.show_pointer()
+
+    def show_pointer(self) -> None:
+        self.across.set_marker(self.pointer.x)
+        self.mark_rows(self.table)
 
 
 # ── Name samples ─────────────────────────────────────────────────────────
@@ -415,6 +327,7 @@ class SamplesPane(Pane):
         self.table.verticalHeader().setVisible(False)
         self.table.itemChanged.connect(self._on_item_changed)
         self.table.cellClicked.connect(lambda r, _c: self.selection.select(r, None))
+        self.link_rows(self.table, lambda r: r)
         self.body.addWidget(self.table, 1)
         self._columns: list[str] = []
         self._filling = False
@@ -436,6 +349,13 @@ class SamplesPane(Pane):
                         self.table.setCellWidget(r, c, self._kind_combo(r, spec.kind))
                         continue
                     self.table.setItem(r, c, QTableWidgetItem(spec.cell(column)))
+        finally:
+            self._filling = False
+
+    def show_pointer(self) -> None:
+        self._filling = True  # tinting rows isn't an edit
+        try:
+            self.mark_rows(self.table)
         finally:
             self._filling = False
 
@@ -527,13 +447,18 @@ class NormalisePane(Pane):
         self.body.addWidget(self.header)
         self.table = make_table(["Lane", "Signal", "Loading", "Normalised", "Fold"])
         self.table.cellClicked.connect(self._select)
+        self.link_rows(self.table, lambda r: self._lanes[r] if r < len(self._lanes) else None)
         self.body.addWidget(self.table)
+        self.loading_header = PaneHeader("Loading per lane", "what each lane is divided by")
+        self.body.addSpacing(6)
+        self.body.addWidget(self.loading_header)
+        self.loading = LoadingView()
+        self.body.addWidget(self.loading, 1)
         self.placeholder = Placeholder(
             "Nothing to normalise yet",
             "Name a protein row in Name proteins, then choose its loading control.",
         )
         self.body.addWidget(self.placeholder, 1)
-        self.body.addStretch()
         self._lanes: list[int] = []
 
     def _select(self, row: int, _column: int) -> None:
@@ -563,3 +488,26 @@ class NormalisePane(Pane):
             if int(row.lane) == self.selection.lane:
                 self.table.selectRow(r)
         fit_rows(self.table)
+        self.loading_header.setVisible(not rows.empty)
+        self.loading.setVisible(not rows.empty)
+        self.loading.set_bars(self._loading_bars(rows), "lane")
+        self.show_pointer()
+
+    def _loading_bars(self, rows) -> list[tuple[str, float, bool]]:
+        """Each lane's loading measure ÷ the average (nothing while results are raw)."""
+        loads = [float(r.loading) for r in rows.itertuples()]
+        finite = [v for v in loads if math.isfinite(v)]
+        mean = sum(finite) / len(finite) if finite else 0.0
+        if not self.session.loading_label() or mean <= 0:
+            return []
+        clipped = "loading control saturated"
+        return [
+            (str(r.lane_name), float(r.loading) / mean, clipped in str(r.flags))
+            for r in rows.itertuples()
+        ]
+
+    def show_pointer(self) -> None:
+        self.mark_rows(self.table)
+        pointed = self.pointed_lane()
+        self.loading.highlight = self._lanes.index(pointed) if pointed in self._lanes else None
+        self.loading.update()

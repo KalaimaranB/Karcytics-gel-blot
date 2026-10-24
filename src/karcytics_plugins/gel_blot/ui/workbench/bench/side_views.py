@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QWidget
 from ....analysis.model.bands import Band, Target
 from ....analysis.quantify import LaneTrace
 from .aligned import AlignedView
+from .charts import nice_ticks
 from .column_views import LABEL_WIDTH
 from .lane_axis import LaneAxis
 
@@ -20,6 +21,8 @@ _MIN_TICK_GAP_PX = 28
 
 class SizeRuler(AlignedView):
     """Rows in pixels, down the left of the canvas. Shows kDa once a ladder is calibrated (Phase 6)."""
+
+    follows = "y"
 
     def __init__(self, axis: LaneAxis, parent: QWidget | None = None) -> None:
         super().__init__(axis, parent)
@@ -45,10 +48,22 @@ class SizeRuler(AlignedView):
                 painter.drawText(
                     QRectF(0, y - 7, self.width() - 8, 14), Qt.AlignmentFlag.AlignRight, str(row)
                 )
+        at, row_y = self.pointer_at(), self.axis.pointer.y
+        if at is not None and row_y is not None and at >= 20:
+            box = QRectF(2, at - 8, self.width() - 4, 16)
+            painter.fillRect(box, QColor(Colors.ACCENT_PRIMARY))
+            painter.setPen(QPen(QColor(Colors.BG_DARKEST)))
+            painter.drawText(
+                box.adjusted(0, 0, -6, 0),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                f"{row_y:.0f}",
+            )
 
 
 class TargetColumn(AlignedView):
     """Each row of bands at its height: named targets in bold, unnamed rows ready to be named."""
+
+    follows = "y"
 
     target_clicked = Signal(object)  # Target
     name_requested = Signal(object)  # Target
@@ -70,8 +85,13 @@ class TargetColumn(AlignedView):
         return QRectF(4, middle - 9, self.width() - 8, 18)
 
     def paint(self, painter: QPainter) -> None:
+        pointed_y = self.axis.pointer.y
         for row in self._rows:
             rect = self._row_rect(row)
+            if pointed_y is not None and row.top <= pointed_y <= row.bottom:
+                tint = QColor(Colors.FG_PRIMARY)
+                tint.setAlpha(25)
+                painter.fillRect(rect, tint)
             if row.name == self._selected:
                 fill = QColor(Colors.ACCENT_PRIMARY)
                 fill.setAlpha(50)
@@ -103,6 +123,7 @@ class TargetColumn(AlignedView):
             self.name_requested.emit(row)
 
     def mouseMoveEvent(self, event) -> None:
+        self.point_at(event)
         row = self._row_at(event.position().y())
         self.setCursor(Qt.CursorShape.PointingHandCursor if row else Qt.CursorShape.ArrowCursor)
         self.setToolTip(
@@ -116,6 +137,8 @@ class TargetColumn(AlignedView):
 
 class LaneTraceView(AlignedView):
     """The selected lane's profile, its background and band windows, drawn down the page."""
+
+    follows = "y"
 
     def __init__(self, axis: LaneAxis, parent: QWidget | None = None) -> None:
         super().__init__(axis, parent)
@@ -135,15 +158,14 @@ class LaneTraceView(AlignedView):
                 self.rect(), Qt.AlignmentFlag.AlignCenter, "Click a lane\nto see its profile"
             )
             return
-        painter.drawText(
-            QRectF(6, 2, self.width() - 12, 14), Qt.AlignmentFlag.AlignLeft, self._title
-        )
         trace = self._trace
         top = max(float(np.max(trace.profile)), 1e-6)
         width = self.width() - 12
 
         def x(value: float) -> float:
             return 6 + width * value / top
+
+        self._signal_axis(painter, top, x)
 
         fill = QColor(Colors.ACCENT_SUCCESS)
         fill.setAlpha(60)
@@ -160,3 +182,32 @@ class LaneTraceView(AlignedView):
                 path.lineTo(point) if i else path.moveTo(point)
             painter.setPen(QPen(QColor(color), 1.4, style))
             painter.drawPath(path)
+        self._row_readout(painter, trace)
+
+    def _signal_axis(self, painter: QPainter, top: float, x) -> None:
+        """Signal ticks along the top, so the profile reads in numbers."""
+        painter.setPen(QPen(QColor(Colors.FG_SECONDARY)))
+        painter.drawLine(QPointF(6, 16), QPointF(self.width() - 6, 16))
+        for value in nice_ticks(0.0, top, 3):
+            sx = x(value)
+            painter.drawLine(QPointF(sx, 13), QPointF(sx, 16))
+            painter.drawText(
+                QRectF(sx - 20, 0, 40, 12), Qt.AlignmentFlag.AlignHCenter, f"{value:g}"
+            )
+        painter.drawText(
+            QRectF(6, 17, self.width() - 12, 12), Qt.AlignmentFlag.AlignRight, "signal →"
+        )
+
+    def _row_readout(self, painter: QPainter, trace: LaneTrace) -> None:
+        """The profile and background at the pointed row."""
+        y = self.axis.pointer.y
+        if y is None or not 0 <= int(y) - trace.top < len(trace.profile):
+            return
+        i = int(y) - trace.top
+        at = self.axis.y_in(self, y)
+        painter.setPen(QPen(QColor(Colors.FG_PRIMARY)))
+        painter.drawText(
+            QRectF(8, at - 15, self.width() - 16, 13),
+            Qt.AlignmentFlag.AlignRight,
+            f"{trace.profile[i]:.3f} (bg {trace.baseline[i]:.3f})",
+        )
