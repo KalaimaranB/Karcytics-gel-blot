@@ -93,7 +93,7 @@ Kept locally in `tests/data/private/` (gitignored, because the repo is public).
 **`western_chemi_01.png`** (chemiluminescent):
 - An 8-bit RGBA export. The alpha channel isn't fully opaque (237–246) and the RGB channels aren't identical, so the reader must handle both properly instead of calling `rgb2gray`.
 - Maximum value 216, so it's probably rescaled by the imager software. Treat it as display-scaled data and say so in QC.
-- Bands are dark on light. Three lanes (confirmed by the user, 2026-10-23): two experimental lanes, one LPS-stimulated and one unstimulated, then the **control** on the right, which has the strongest bands. **There is no ladder on this image**, so its molecular weights can only come from placing it on the Ponceau, where the ladder is visible.
+- Bands are dark on light. Three lanes (confirmed by the user, 2026-10-23): two experimental lanes, J774A.1 macrophages with and without short LPS stimulation, then the **ladder** on the right. The experiment (MICB 323 Lab 5, P2-01) asks whether LPS activates MAPK signalling; the target is **phospho-ERK1/2 (Thr202/Tyr204)**, a p44/p42 doublet, detected by HRP chemiluminescence on a Bio-Rad ChemiDoc MP. The ladder is most likely Bio-Rad Precision Plus Protein Kaleidoscope (10–250 kDa); its marker colours match the Ponceau photo.
 - Black dust specks (1,545 pixels at 0) and pale blotches.
 - It looks like **a piece of a larger membrane**.
 
@@ -105,9 +105,9 @@ Kept locally in `tests/data/private/` (gitignored, because the repo is public).
 What this means for the plan:
 1. **Images can cover part of a membrane.** An image needs a *placement* in membrane coordinates (a similarity transform, optionally mirrored), found by matching landmarks such as ladder bands. Phase correlation only works between images with the same framing.
 2. **Phone photos are a real input.** They need membrane straightening (four-corner perspective correction), illumination flattening, a membrane ROI, and a stain-aware colour-to-signal conversion (colour deconvolution with a red-stain vector).
-3. **Prestained ladders are coloured**, so a colour photo can identify the ladder lane and its marker bands. Since the chemi image has no ladder, this is also where its molecular weights come from (through placement).
+3. **Prestained ladders are coloured**, so a colour photo can identify the ladder lane and its marker bands. The ChemiDoc MP also records a colour image of the markers in the same framing as the chemi image, so overlaying the two needs no landmark placement; the protocol overlays them exactly this way.
 4. **Artifacts are common.** The tool needs speckle and blotch detection as a QC check, and an *exclude region* brush whose pixels are filled from the surrounding background.
-5. **The lane finder fails on this image** (measured 2026-10-23). Asked for 3 lanes, it puts one in the empty left margin (centre 44 px) and merges the second experimental lane with the control lane (centre 375 px). The real centres are about 152, 268 and 367 px. The lane count from the loading plan should constrain the finder, and the finder should look for lane-shaped signal rather than dark mass.
+5. **The lane finder fails on this image** (measured 2026-10-23). Asked for 3 lanes, it puts one in the empty left margin (centre 44 px) and merges the second experimental lane with the ladder (centre 375 px). The real centres are about 152, 268 and 367 px. The lane count from the loading plan should constrain the finder, and the finder should look for lane-shaped signal rather than dark mass.
 
 ### 2.7 Test gap (closed in Phase 0)
 - 11 test files.
@@ -399,7 +399,7 @@ Every checkpoint ends with:
 
 ### Phase 6: calibration and dynamic range
 - [ ] 6.1 Molecular weight:
-  - Ladder presets in `ladders.json`, with values and marker colours taken from vendor documents and the source recorded.
+  - Ladder presets in `ladders.json`, with values and marker colours taken from vendor documents and the source recorded. First preset: Bio-Rad Precision Plus Protein Kaleidoscope (10–250 kDa), the ladder on the user's blot.
   - Automatic matching of ladder bands, a choice of fit model, and a residual plot.
   - Every band gets a MW, shown in kDa or bp.
 - [ ] 6.2 Standard curve from `standard` lanes with amounts (linear and 4-parameter logistic). It gives the linear range and LOD/LOQ, and flags bands outside the range.
@@ -476,7 +476,7 @@ Every checkpoint ends with:
 
 ## 10. Open questions for the user
 
-1. The chemi image's lanes are known (unstimulated and LPS-stimulated experimental lanes, then the control). Still open: which of the first two is the LPS lane, which protein was probed, and where the chemi piece sits on the Ponceau membrane (which Ponceau lanes, and whether it was imaged mirrored). The answer becomes the end-to-end test case for placement.
+1. Where the chemi piece sits on the Ponceau membrane (which Ponceau lanes, and whether it was imaged mirrored). It becomes the end-to-end test case for placement. Which experimental lane is LPS doesn't matter to the software: the user types it into the loading plan, and the tests don't assert biology.
 2. Which prestained ladder was used (the photo shows blue, pink and yellow-green markers)?
 3. Can the real images ever be published (as test data or a sample blot), or should they stay local for good?
 
@@ -495,4 +495,4 @@ Every checkpoint ends with:
 - 2026-10-23: §2.5.6 restated after measuring: the ±FWHM windows don't double-count at realistic separations; the real failure is close doublets merging into one band.
 - 2026-10-23: pip-audit flagged pillow, urllib3 and certifi in the locked dependencies of this repo and the Hub; both locks moved to fixed versions. pytest 8.4.2 has an advisory fixed only in 9.x; it is dev-only and pinned `<9.0`, so the pin is left for a separate change.
 - 2026-10-23: every planned SDK item checked against the other plugins' code, at the user's request. `ImageView.view_changed` dropped (no second user; kept in `BlotCanvas`). Added two things CytoMetrics already has and Gel & Blot would otherwise copy: `illumination()` (Phase 4) and the condition plot (Phase 7). Each moves into the SDK in the same change where CytoMetrics switches to it. The rule now reads "used by ≥2 plugins, or another plugin clearly can and should".
-- 2026-10-23: the chemi image's third lane is the control (strongest bands), not a ladder; the image has no ladder.
+- 2026-10-23: the chemi image's third lane is the ladder after all (the user corrected an earlier message). From the course protocol: target phospho-ERK1/2, J774A.1 ± LPS, ChemiDoc MP, Kaleidoscope ladder. The Kaleidoscope becomes the first ladder preset (6.1), with its values and colours checked against Bio-Rad's own document.

@@ -1,9 +1,9 @@
 """Today's engine on the user's own images (tests/data/private/, skipped when absent).
 
 Lane centres were measured from the chemi image's column darkness profile in
-the rows that hold bands: the two experimental lanes, one LPS-stimulated and one not (≈111–193 px
-and ≈225–311 px; which is which is still to be confirmed), and the control, which has
-the strongest bands (≈351–383 px at the darkest). The image has no ladder.
+the rows that hold bands: the two experimental lanes, J774A.1 cells with and
+without LPS (≈111–193 px and ≈225–311 px), probed for phospho-ERK1/2, and the
+ladder (≈351–383 px at the darkest).
 """
 
 import pytest
@@ -37,7 +37,7 @@ def test_every_lane_found_in_the_chemi_image_has_bands(real_image):
 @pytest.mark.xfail(
     strict=True,
     reason="real image: the lane finder puts a lane in the empty margin and merges the second "
-    "experimental lane with the control lane (plan 3.5 plan-constrained finder, 5.4 periodicity finder)",
+    "experimental lane with the ladder (plan 3.5 plan-constrained finder, 5.4 periodicity finder)",
 )
 def test_lanes_found_in_the_chemi_image_sit_on_the_real_lanes(real_image):
     analyzer = WesternBlotAnalyzer()
