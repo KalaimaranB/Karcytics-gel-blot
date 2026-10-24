@@ -74,6 +74,10 @@ class Membrane:
         images[self.active] = entry
         return replace(self, images=tuple(images))
 
+    def lane_plan(self) -> LoadingPlan:
+        """The loading plan with a row for every lane found (new lanes are blank samples)."""
+        return self.plan.covering(len(self.lanes))
+
     def lane_bands(self, lane: int) -> list[Band]:
         return sorted((b for b in self.bands if b.lane == lane), key=lambda b: b.position)
 

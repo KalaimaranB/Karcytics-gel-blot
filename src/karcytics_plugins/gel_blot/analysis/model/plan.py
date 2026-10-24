@@ -62,6 +62,26 @@ class LaneSpec:
         factors[name] = value
         return replace(self, factors=tuple(factors.items()))
 
+    def cell(self, column: str) -> str:
+        """The plan table's cell for this lane: "Name", "Kind", "Replicate" or a factor."""
+        if column == "Name":
+            return self.name
+        if column == "Kind":
+            return self.kind.label
+        if column == "Replicate":
+            return self.replicate
+        return self.factor(column)
+
+    def with_cell(self, column: str, value: str) -> LaneSpec:
+        """This lane with the cell `column` set to `value` (as typed in the plan table)."""
+        if column == "Name":
+            return replace(self, name=value)
+        if column == "Kind":
+            return replace(self, kind=LaneKind.parse(value))
+        if column == "Replicate":
+            return replace(self, replicate=value)
+        return self.with_factor(column, value)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
@@ -125,6 +145,13 @@ class LoadingPlan:
         """The plan for `count` lanes: extra lanes are new samples, missing ones dropped."""
         lanes = list(self.lanes[:count]) + [LaneSpec() for _ in range(count - len(self.lanes))]
         return replace(self, lanes=tuple(lanes))
+
+    def covering(self, count: int) -> LoadingPlan:
+        """This plan, grown to at least `count` lanes (never shrunk)."""
+        return self if len(self.lanes) >= count else self.resized(count)
+
+    def with_kind(self, index: int, kind: LaneKind) -> LoadingPlan:
+        return self.with_spec(index, replace(self.spec(index), kind=kind))
 
     def with_spec(self, index: int, spec: LaneSpec) -> LoadingPlan:
         plan = self if index < len(self.lanes) else self.resized(index + 1)

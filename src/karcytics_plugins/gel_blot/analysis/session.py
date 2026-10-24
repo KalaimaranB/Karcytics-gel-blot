@@ -18,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from karcytics_sdk.plugin.citations import MethodStep
 from karcytics_sdk.plugin.history import UndoHistory
@@ -44,6 +44,7 @@ class BlotSession:
         self.history: UndoHistory[Membrane] = UndoHistory()
         self.history.reset(self._membrane)
         self._listeners: list[Listener] = []
+        self._memos: dict[str, tuple[Membrane, Any]] = {}
         self.images = ImageCommands(self)
         self.lanes = LaneCommands(self)
         self.bands = BandCommands(self)
@@ -147,10 +148,21 @@ class BlotSession:
         )
 
     def apply_fix(self, fix: str) -> bool:
-        """Run the command an issue offers as its fix."""
+        """Run the command an issue or checklist item offers as its fix.
+
+        A fix is a command id, or ``loading:<target>`` / ``control:<lane>``
+        to choose the loading control or the control lane.
+        """
+        kind, _, value = fix.partition(":")
+        norm = self._membrane.normalization
+        if kind == "loading" and value:
+            return self.set_normalization(replace(norm, loading_target=value))
+        if kind == "control" and value.isdigit():
+            return self.set_normalization(replace(norm, control_lane=int(value)))
         fixes: dict[str, Callable[[], bool]] = {
             "find_lanes": self.lanes.find,
             "find_bands": self.bands.find,
+            "auto_orient": self.images.auto_orient,
         }
         return fixes[fix]() if fix in fixes else False
 
@@ -173,26 +185,43 @@ class BlotSession:
     def traces(self) -> list[LaneTrace]:
         return self._derive.traces(self._membrane)
 
+    def _memo(self, name: str, build: Callable[[], Any]) -> Any:
+        """`build()`, remembered for as long as the membrane is the same object."""
+        cached = self._memos.get(name)
+        if cached is not None and cached[0] is self._membrane:
+            return cached[1]
+        value = build()
+        self._memos[name] = (self._membrane, value)
+        return value
+
     def band_table(self) -> BandTable:
-        integrator, params = self.method("integrate")
-        m = self._membrane
-        ladders = frozenset(m.plan.indices(LaneKind.LADDER))
-        return BandTable.build(m.bands, m.targets, self.traces(), integrator, params, ladders)
+        def build() -> BandTable:
+            integrator, params = self.method("integrate")
+            m = self._membrane
+            ladders = frozenset(m.plan.indices(LaneKind.LADDER))
+            return BandTable.build(m.bands, m.targets, self.traces(), integrator, params, ladders)
+
+        return cast(BandTable, self._memo("bands", build))
 
     def results(self) -> ResultTable:
-        normalizer, params = self.method("normalize")
-        m = self._membrane
-        return ResultTable.build(self.band_table(), m.plan, m.normalization, normalizer, params)
+        def build() -> ResultTable:
+            normalizer, params = self.method("normalize")
+            m = self._membrane
+            return ResultTable.build(self.band_table(), m.plan, m.normalization, normalizer, params)
 
-    def issues(self) -> list[Issue]:
+        return cast(ResultTable, self._memo("results", build))
+
+    def qc_context(self) -> QCContext:
         has_image = self._membrane.image is not None
-        ctx = QCContext(
+        return QCContext(
             membrane=self._membrane,
             image=self.blot_image() if has_image else None,
             bands=self.band_table() if has_image else None,
             normalizer_id=self.method("normalize")[0].id,
         )
-        return run_checks(ctx)
+
+    def issues(self) -> list[Issue]:
+        return cast(list[Issue], self._memo("issues", lambda: run_checks(self.qc_context())))
 
     def stage_state(self, stage: Stage) -> tuple[Severity | None, list[str], bool]:
         """(worst issue, its messages, whether the stage has its output) for the stage rail."""

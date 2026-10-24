@@ -125,6 +125,17 @@ class LaneCommands:
             "Find lanes", derive.with_bands_found(derive.with_lanes_found(self._editor.membrane))
         )
 
+    def find_count(self, count: int) -> bool:
+        """Find exactly `count` lanes; the loading plan grows or shrinks to match."""
+        m = self._editor.membrane
+        if count < 1 or (count == len(m.lanes) and count == len(m.plan)):
+            return False
+        derive = self._editor.derive
+        m = replace(m, plan=m.plan.resized(count))
+        return self._editor.commit(
+            f"Find {count} lanes", derive.with_bands_found(derive.with_lanes_found(m))
+        )
+
     def set(self, lanes: LaneGeometry, label: str = "Edit lanes") -> bool:
         m = self._editor.membrane
         if lanes == m.lanes:

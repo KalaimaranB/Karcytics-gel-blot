@@ -8,28 +8,22 @@ edge, double-click a lane, right-click) to the session command it means.
 
 from __future__ import annotations
 
-import math
-
-import numpy as np
 from karcytics_sdk.plugin import BioMenu
 from karcytics_sdk.plugin.dialogs import get_double, get_text
 from PySide6.QtCore import QObject, QPoint, Signal
 
+from ...analysis.groups import group_summary
 from ...analysis.model.bands import Band, Target, TargetRole
 from ...analysis.model.geometry import Rect
 from ...analysis.pipeline import Stage
 from ...analysis.session import BlotSession
+from ...analysis.steps import BY_ID, Step, StepId
 from .bench.bench import Bench
 from .bench.blot_canvas import Tool
+from .display import display_image
 
 #: A click this close (rows) to a band selects it.
 BAND_PICK_PX = 6
-
-
-def display_image(signal: np.ndarray, dark_bands: bool, low: float, high: float) -> np.ndarray:
-    """What the user sees: the image as the imager wrote it, stretched between `low` and `high`."""
-    shown = 1.0 - signal if dark_bands else signal
-    return np.clip((shown - low) / max(high - low, 1e-6), 0.0, 1.0)
 
 
 class BenchPresenter(QObject):
@@ -41,7 +35,7 @@ class BenchPresenter(QObject):
         self._session = session
         self._bench = bench
         self._shown_path = ""
-        self._stage = Stage.IMAGES
+        self._step: Step = BY_ID[StepId.IMAGE]
         canvas = bench.canvas
         canvas.lane_clicked.connect(self._on_lane_clicked)
         canvas.band_requested.connect(lambda lane, y: session.bands.add(lane, round(y)))
@@ -57,22 +51,31 @@ class BenchPresenter(QObject):
         bench.header.plan_edited.connect(lambda plan: session.set_plan(plan))
         bench.header.factor_menu_requested.connect(self._on_factor_menu)
         bench.targets.target_clicked.connect(lambda t: bench.selection.select_target(t.name))
-        bench.targets.name_requested.connect(self._name_target)
+        bench.targets.name_requested.connect(self.name_target)
+        bench.samples.plan_edited.connect(lambda plan: session.set_plan(plan))
         bench.selection.changed.connect(self._show_selection)
 
-    # ── Stage ────────────────────────────────────────────────────────────
+    # ── Step ─────────────────────────────────────────────────────────────
 
-    def set_stage(self, stage: Stage) -> None:
-        self._stage = stage
-        self._bench.canvas.set_edges_editable(stage == Stage.LANES)
-        hints = {
-            Stage.IMAGES: "Turn or straighten the image so lanes run down and bands run across.",
-            Stage.LANES: "Drag a dashed line to move a lane edge. Right-click to split, merge or add a gap.",
-            Stage.BANDS: "Double-click to add a band, Shift+drag for an exact window, right-click to delete.",
-            Stage.NORMALIZE: "Pick the loading control and the control lane. Results update as you go.",
-            Stage.COMPARE: "Comparing blots and statistics are coming next. For now, export the results.",
-        }
-        self.hint.emit(hints[stage])
+    def set_step(self, step: Step) -> None:
+        self._step = step
+        self._bench.show_step(step)
+        self._bench.canvas.set_tool(Tool.CROP if step.id == StepId.CROP else Tool.SELECT)
+        self._fit_to_crop()
+        self.hint.emit(step.hint)
+        self._show_selection()
+
+    def _fit_to_crop(self) -> None:
+        """Once the membrane is cropped, later steps look at the crop, not the whole image."""
+        entry = self._session.membrane.image
+        later = self._step.index > BY_ID[StepId.CROP].index
+        self._bench.canvas.set_focus(entry.crop if entry is not None and later else None)
+
+    def preview_angle(self, degrees: float) -> None:
+        """Turn the shown image to `degrees` at once, before the straighten is applied."""
+        entry = self._session.membrane.image
+        if entry is not None:
+            self._bench.canvas.preview_rotation(degrees - entry.orientation.angle)
 
     # ── Redrawing ────────────────────────────────────────────────────────
 
@@ -92,6 +95,7 @@ class BenchPresenter(QObject):
                 bench.ruler.set_image_height(int(measured.signal.shape[0]))
                 self._shown_path = m.image.path
         bench.canvas.show_regions(m.image.crop, m.image.exclusions)
+        self._fit_to_crop()
         self._keep_selection_valid()
         self._show_selection()
 
@@ -99,6 +103,9 @@ class BenchPresenter(QObject):
         m, selection = self._session.membrane, self._bench.selection
         if selection.lane is not None and selection.lane >= len(m.lanes):
             selection.lane = None
+        if selection.lane is None and self._step.index >= BY_ID[StepId.LANES].index:
+            samples = [i for i in range(len(m.lanes)) if m.plan.spec(i).kind.value == "sample"]
+            selection.lane = samples[0] if samples else (0 if len(m.lanes) else None)
         if selection.band is not None and selection.band not in m.bands:
             selection.band = None
         names = [t.name for t in m.targets]
@@ -116,18 +123,53 @@ class BenchPresenter(QObject):
         named = [r.name for r in rows if r.named]
         target = selection.target or (named[0] if named else rows[0].name if rows else "")
         bench.targets.set_rows(rows, target)
-        traces = session.traces()
-        lane = selection.lane
-        if lane is not None and lane < len(traces):
-            bench.trace.set_trace(traces[lane], m.lane_bands(lane), m.plan.lane_name(lane))
-        else:
-            bench.trace.set_trace(None, [], "")
-        results = session.results().frame
-        metric = self._metric(results)
-        bench.strip.set_results(
-            m.lanes, results[results["target"] == target] if not results.empty else results, metric
+        if selection.target != target:
+            selection.target = target
+        pane = bench.pane
+        if pane is not None:
+            pane.refresh()
+        if self._step.id == StepId.LANES:
+            self._show_columns()
+        elif self._step.id == StepId.NORMALISE:
+            results = session.results().frame
+            metric = self._metric(results)
+            bench.strip.set_results(
+                m.lanes,
+                results[results["target"] == target] if not results.empty else results,
+                metric,
+            )
+            bench.strip_note.setText(self._summary(results, target, metric))
+
+    def _show_columns(self) -> None:
+        measured, m = self._session.measured(), self._session.membrane
+        if measured is None:
+            return
+        rows = measured.signal[m.lanes.top : m.lanes.bottom] if m.lanes.bottom else measured.signal
+        self._bench.columns.set_profile([float(v) for v in rows.mean(axis=0)], m.lanes)
+        self._bench.strip_note.setText(
+            "<b>Column profile</b><br>Signal averaged down each column. Lanes are the hills; "
+            "their edges (dashed) should sit in the dips between them."
         )
-        bench.readout.setText(self._readout(results, lane, target))
+
+    def _summary(self, results, target: str, metric: str) -> str:
+        """One sentence about the strip: how the groups compare, or what is still missing."""
+        m = self._session.membrane
+        if results.empty or not target:
+            return "<b>No results yet</b><br>Name a protein row, then choose its loading control."
+        if not m.normalization.loading_target:
+            return (
+                "<b>Not normalised yet</b><br>These are raw areas. Choose a loading control to "
+                "correct for how much was loaded in each lane."
+            )
+        summary = group_summary(results, m.plan, target, metric)
+        if len(summary) < 2:
+            return f"<b>{target} ÷ {m.normalization.loading_target}</b><br>Add a factor in Name samples to compare groups."
+        first, last = summary.iloc[0], summary.iloc[-1]
+        return (
+            f"<b>{last['group']}: {last['ratio']:.2g}× {first['group']}</b><br>"
+            f"{target} ÷ {m.normalization.loading_target}, mean of {int(last['n'])} lanes vs. "
+            f"{int(first['n'])}. Compare has the full table."
+        )
 
     def _metric(self, results) -> str:
         if results.empty:
@@ -135,23 +177,6 @@ class BenchPresenter(QObject):
         if results["fold_change"].notna().any():
             return "fold_change"
         return "normalized" if self._session.membrane.normalization.loading_target else "area"
-
-    def _readout(self, results, lane: int | None, target: str) -> str:
-        if lane is None or results.empty:
-            return "Click a lane to see its numbers."
-        rows = results[(results["lane"] == lane) & (results["target"] == target)]
-        name = self._session.membrane.plan.lane_name(lane)
-        if rows.empty:
-            return f"{name}: no {target or 'band'} here."
-        row = rows.iloc[0]
-        lines = [f"<b>{name}</b> · {target}", f"Signal {row['area']:.4g}"]
-        if math.isfinite(row["loading"]) and row["loading"] != 1.0:
-            lines.append(f"Normalised {row['normalized']:.4g}")
-        if math.isfinite(row["fold_change"]):
-            lines.append(f"Fold change {'≥' if row['saturated'] else ''}{row['fold_change']:.3g}")
-        if row["flags"]:
-            lines.append(f"⚠ {row['flags']}")
-        return "<br>".join(lines)
 
     # ── Gestures ─────────────────────────────────────────────────────────
 
@@ -243,7 +268,7 @@ class BenchPresenter(QObject):
         )
         menu.exec(self._bench.header.mapToGlobal(QPoint(0, 0)))
 
-    def _name_target(self, row: Target) -> None:
+    def name_target(self, row: Target) -> None:
         name = get_text(
             self._bench,
             "Name this target",

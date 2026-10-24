@@ -1,23 +1,23 @@
-"""The workbench panel driven like a user would: open, check each stage, edit, undo, save."""
+"""The workbench driven like a user would: open, walk the steps, edit, undo, save, export."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import pytest
-from karcytics_sdk.plugin import StageStatus
 from karcytics_sdk.plugin.io import PluginConfig
 
 from karcytics_plugins.gel_blot import get_panel_class
 from karcytics_plugins.gel_blot.analysis.model.bands import Target, TargetRole
-from karcytics_plugins.gel_blot.analysis.model.membrane import Normalization
-from karcytics_plugins.gel_blot.analysis.pipeline import Stage
+from karcytics_plugins.gel_blot.analysis.model.geometry import Rect
+from karcytics_plugins.gel_blot.analysis.steps import BY_ID, STEPS, StepId
 from karcytics_plugins.gel_blot.analysis.synthetic import make_blot, mw_to_y, sample_spec
 from karcytics_plugins.gel_blot.ui.workbench.bench.blot_canvas import Tool
+from karcytics_plugins.gel_blot.ui.workbench.guide.method_box import my_defaults
 from karcytics_plugins.gel_blot.ui.workbench.legacy import WizardPanel
-from karcytics_plugins.gel_blot.ui.workbench.panel import STAGES, WorkbenchPanel
+from karcytics_plugins.gel_blot.ui.workbench.panel import WorkbenchPanel
 from karcytics_plugins.gel_blot.ui.workbench.preferences import set_workbench_enabled
-from karcytics_plugins.gel_blot.ui.workbench.stage_panel import my_defaults
+from karcytics_plugins.gel_blot.ui.workbench.progress import StepState
 
 pytestmark = pytest.mark.ui
 
@@ -35,7 +35,7 @@ def private_config(tmp_path, monkeypatch):
 def panel(qtbot):
     p = WorkbenchPanel()
     qtbot.addWidget(p)
-    p.resize(1400, 900)
+    p.resize(1440, 900)
     p.show()
     with qtbot.waitSignals([p.panel_ready, p.data_ready], timeout=2000):
         p.begin_async_init()
@@ -48,6 +48,14 @@ def sample(panel):
     return panel
 
 
+@pytest.fixture
+def named(sample):
+    session = sample.session
+    session.bands.name_target(Target("p-AKT", *_window(60), 60))
+    session.bands.name_target(Target("GAPDH", *_window(37), 37, TargetRole.LOADING))
+    return sample
+
+
 def _window(kda: float) -> tuple[int, int]:
     y = round(mw_to_y(sample_spec(), kda))
     return y - 8, y + 8
@@ -57,12 +65,11 @@ def test_the_panel_starts_on_the_start_page(panel):
     assert panel.pages.currentWidget() is panel.start
 
 
-def test_the_sample_opens_with_its_plan_lanes_and_bands(sample):
+def test_the_sample_opens_on_the_first_step_with_lanes_and_bands(sample):
     m = sample.session.membrane
-    assert sample.pages.currentIndex() == 1
+    assert sample.pages.currentIndex() == 1 and sample.step.id == StepId.IMAGE
     assert len(m.lanes) == 7 and m.plan.lane_name(0) == "Ladder"
     assert m.bands
-    assert sample.rail.status(STAGES.index(Stage.LANES)) is StageStatus.OK
 
 
 def test_opening_an_image_remembers_it(panel, tmp_path):
@@ -71,11 +78,53 @@ def test_opening_an_image_remembers_it(panel, tmp_path):
     assert str(path) in (PluginConfig("gel_blot").get("recent_images") or [])
 
 
-def test_lane_edges_are_editable_only_in_the_lanes_stage(sample):
-    sample.rail.buttons[STAGES.index(Stage.LANES)].click()
+def test_continue_confirms_the_step_and_moves_on(sample):
+    sample.guide.next.click()
+    assert sample.step.id == StepId.STRAIGHTEN
+    assert sample.progress.states(sample.step)[StepId.IMAGE] == StepState.DONE
+
+
+def test_a_stage_card_opens_its_first_unfinished_step(sample):
+    sample.bar.cards[2].step_clicked.emit(-3)
+    assert sample.step.id == StepId.BACKGROUND
+
+
+def test_dragging_the_straighten_slider_turns_the_image(sample, qtbot):
+    sample.go_to(StepId.STRAIGHTEN)
+    controls = sample.controls[StepId.STRAIGHTEN]
+    controls.slider.setValue(round(2.5 * 20))
+    assert controls.angle.value() == 2.5
+    qtbot.waitUntil(lambda: sample.session.membrane.image.orientation.angle == 2.5, timeout=3000)
+
+
+def test_the_angle_box_arrows_turn_the_image(sample, qtbot):
+    sample.go_to(StepId.STRAIGHTEN)
+    controls = sample.controls[StepId.STRAIGHTEN]
+    controls.angle.stepUp()
+    qtbot.waitUntil(lambda: sample.session.membrane.image.orientation.angle == 0.25, timeout=3000)
+
+
+def test_the_crop_step_draws_a_frame_and_later_steps_look_at_it(sample):
+    sample.go_to(StepId.CROP)
+    canvas = sample.bench.canvas
+    assert canvas.tool == Tool.CROP
+    canvas.rect_drawn.emit(Tool.CROP, Rect(10, 10, 300, 300))
+    assert sample.session.membrane.image.crop == Rect(10, 10, 300, 300)
+    sample.go_to(StepId.LANES)
+    assert canvas.tool == Tool.SELECT and canvas._focus is not None
+
+
+def test_lane_edges_are_editable_only_while_finding_lanes(sample):
+    sample.go_to(StepId.LANES)
     assert sample.bench.canvas._edges_editable
-    sample.rail.buttons[STAGES.index(Stage.BANDS)].click()
+    sample.go_to(StepId.BANDS)
     assert not sample.bench.canvas._edges_editable
+
+
+def test_the_lane_count_finds_that_many_lanes(sample, qtbot):
+    sample.go_to(StepId.LANES)
+    sample.controls[StepId.LANES].count.setValue(6)
+    qtbot.waitUntil(lambda: len(sample.session.membrane.lanes) == 6, timeout=3000)
 
 
 def test_canvas_gestures_become_undoable_commands(sample):
@@ -90,16 +139,11 @@ def test_canvas_gestures_become_undoable_commands(sample):
     assert session.membrane == before
 
 
-def test_a_drawn_crop_is_applied_and_the_tool_released(sample):
-    images = sample.stage_panel.pages[0]
-    sample.image_controls.crop.setChecked(True)
-    assert sample.bench.canvas._tool == Tool.CROP
-    from karcytics_plugins.gel_blot.analysis.model.geometry import Rect
-
-    sample.bench.canvas.rect_drawn.emit(Tool.CROP, Rect(10, 10, 300, 300))
-    assert sample.session.membrane.image.crop == Rect(10, 10, 300, 300)
-    assert not sample.image_controls.crop.isChecked()
-    assert images.stage is Stage.IMAGES
+def test_editing_a_sample_in_the_table_changes_the_plan(sample):
+    sample.go_to(StepId.SAMPLES)
+    table = sample.bench.samples.table
+    table.item(1, 0).setText("Vehicle 1")
+    assert sample.session.membrane.plan.lane_name(1) == "Vehicle 1"
 
 
 def test_editing_the_plan_header_changes_the_plan(sample):
@@ -109,29 +153,31 @@ def test_editing_the_plan_header_changes_the_plan(sample):
     assert sample.session.membrane.plan == edited
 
 
-def test_normalising_fills_the_strip_and_the_table(sample, qtbot):
-    session = sample.session
-    session.bands.name_target(Target("p-AKT", *_window(60), 60))
-    session.bands.name_target(Target("GAPDH", *_window(37), 37, TargetRole.LOADING))
-    session.set_normalization(Normalization("GAPDH", control_lane=1))
-    sample.rail.buttons[STAGES.index(Stage.NORMALIZE)].click()
-    assert sample.normalize_controls.table.rowCount() == 12
-    assert sample.bench.strip._metric == "fold_change"
-    sample.bench.selection.select_target("p-AKT")
-    assert len(sample.bench.strip._rows) == 6
+def test_checklist_fixes_normalise_and_fill_the_strip(named):
+    named.go_to(StepId.NORMALISE)
+    for fix in ("loading:GAPDH", "control:1"):
+        named.guide.fix_requested.emit(fix)
+    assert named.session.membrane.normalization.loading_target == "GAPDH"
+    assert named.bench.strip._metric == "fold_change"
+    assert named.bench.panes[StepId.NORMALISE].table.rowCount() == 6
 
 
-def test_a_setting_change_is_applied_after_typing_stops(sample, qtbot):
-    sample.rail.buttons[STAGES.index(Stage.BANDS)].click()
-    page = sample.stage_panel.pages[STAGES.index(Stage.BANDS)]
-    box = next(b for b in page.boxes if b._family == "bands")
+def test_compare_shows_the_two_groups(named):
+    named.session.apply_fix("loading:GAPDH")
+    named.go_to(StepId.COMPARE)
+    assert named.compare.groups.rowCount() == 2
+    assert "×" in named.compare.answer.text()
+
+
+def test_a_fine_tune_setting_is_applied_after_typing_stops(sample, qtbot):
+    sample.go_to(StepId.BANDS)
+    box = next(b for b in sample.guide.pages[StepId.BANDS].boxes if b._family == "bands")
     box.form.widget("min_snr").setValue(15.0)
     qtbot.waitUntil(lambda: sample.session.method("bands")[1]["min_snr"] == 15.0, timeout=3000)
 
 
 def test_saved_defaults_apply_to_the_next_blot(sample, tmp_path):
-    page = sample.stage_panel.pages[STAGES.index(Stage.BANDS)]
-    box = next(b for b in page.boxes if b._family == "bands")
+    box = next(b for b in sample.guide.pages[StepId.BANDS].boxes if b._family == "bands")
     box.form.set_display_values({"min_snr": 7.0})
     box.btn_save.click()
     assert my_defaults()["bands"]["params"]["min_snr"] == 7.0
@@ -139,14 +185,29 @@ def test_saved_defaults_apply_to_the_next_blot(sample, tmp_path):
     assert sample.session.method("bands")[1]["min_snr"] == 7.0
 
 
-def test_state_round_trips_through_a_workflow_payload(sample, qtbot):
+def test_exporting_writes_the_chosen_files(named, tmp_path):
+    named.choices.export.folder = str(tmp_path / "out")
+    named.go_to(StepId.EXPORT)
+    named.export_view._preset("Analyse elsewhere")
+    named.continue_()
+    written = sorted(p.name for p in (tmp_path / "out").iterdir())
+    assert written == [
+        "sample_blot_methods.txt", "sample_blot_profiles.csv",
+        "sample_blot_references.bib", "sample_blot_results.csv",
+    ]  # fmt: skip
+
+
+def test_state_and_progress_round_trip_through_a_workflow_payload(sample, qtbot):
     sample.session.bands.name_target(Target("p-AKT", *_window(60)))
+    sample.continue_()
     payload = sample.export_state()
     other = WorkbenchPanel()
     qtbot.addWidget(other)
     other.load_workflow(payload, filename="wf.json", metadata={"name": "x"})
     assert other.session.membrane == sample.session.membrane
     assert other.session.history.is_clean
+    assert other.progress.done == {StepId.IMAGE}
+    assert other.step.id == StepId.STRAIGHTEN  # where the user left off
 
 
 def test_a_workflow_whose_image_moved_is_refused(sample, qtbot, monkeypatch):
@@ -162,12 +223,13 @@ def test_a_workflow_whose_image_moved_is_refused(sample, qtbot, monkeypatch):
     assert warnings and other.session.membrane.image is None
 
 
-def test_every_view_paints(sample):
-    sample.bench.selection.select(2, None)
-    sample.bench.shortcuts.toggle()
-    for stage in STAGES:
-        sample.rail.buttons[STAGES.index(stage)].click()
-        assert not sample.grab().isNull()
+def test_every_step_paints(named):
+    named.bench.selection.select(2, None)
+    named._toggle_shortcuts()
+    for step in STEPS:
+        named.go_to(step.id)
+        assert not named.grab().isNull(), step.id
+    assert named.step is BY_ID[StepId.EXPORT]
 
 
 def test_the_preference_picks_the_panel():

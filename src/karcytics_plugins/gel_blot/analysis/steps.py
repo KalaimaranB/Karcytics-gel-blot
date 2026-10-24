@@ -1,0 +1,360 @@
+"""The thirteen steps the workbench walks through, and what each one asks the user to check.
+
+The steps are grouped into four stages (Prepare, Lanes, Bands, Results) and
+each belongs to one pipeline ``Stage``. ``checklist(session, step)`` says,
+in plain words, what is already right and what still needs the user; the
+items reuse the QC checks so a problem is worded the same everywhere.
+No Qt here: the guide panel and the step bar only display this.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import TYPE_CHECKING
+
+from . import qc
+from .groups import group_labels
+from .model.bands import TargetRole
+from .model.plan import LaneKind
+from .pipeline import Stage
+from .qc import Issue, Severity
+
+if TYPE_CHECKING:
+    from .session import BlotSession
+
+GROUPS = ("Prepare", "Lanes", "Bands", "Results")
+
+
+class StepId(StrEnum):
+    IMAGE = "image"
+    STRAIGHTEN = "straighten"
+    CROP = "crop"
+    LANES = "lanes"
+    SAMPLES = "samples"
+    BACKGROUND = "background"
+    BANDS = "bands"
+    PROTEINS = "proteins"
+    SIZES = "sizes"
+    NORMALISE = "normalise"
+    COMPARE = "compare"
+    FIGURE = "figure"
+    EXPORT = "export"
+
+
+@dataclass(frozen=True)
+class Step:
+    id: StepId
+    group: int  # index into GROUPS
+    name: str  # short, for the step bar
+    title: str  # the guide's heading
+    sentence: str  # what to do, in one sentence
+    stage: Stage
+    hint: str  # the status line while the step is open
+    coming: str = ""  # the overhaul phase that fills it in, when it isn't there yet
+
+    @property
+    def index(self) -> int:
+        return STEPS.index(self)
+
+
+STEPS: tuple[Step, ...] = (
+    Step(StepId.IMAGE, 0, "Check image", "Check the image",
+         "Make sure this is the file to measure: the raw export, with no bands burnt out.",
+         Stage.IMAGES, "Scroll to zoom · the histogram shows whether anything is burnt out"),
+    Step(StepId.STRAIGHTEN, 0, "Straighten", "Straighten the blot",
+         "Turn the image until the bands run along the dashed guides, with the wells at the top.",
+         Stage.IMAGES, "Drag the slider, type an angle, or use ↑ ↓ in the box"),
+    Step(StepId.CROP, 0, "Crop", "Crop to the membrane",
+         "Drag a frame around the membrane. Only what's inside is searched for lanes.",
+         Stage.IMAGES, "Drag on the image to draw the frame · Shift + drag over dust to exclude it"),
+    Step(StepId.LANES, 1, "Find lanes", "Check the lanes",
+         "Each lane should sit inside one blue frame. Drag an edge to fix it; right-click to split or merge.",
+         Stage.LANES, "Drag a lane edge · right-click to split, merge or add a gap · click a lane to select it"),
+    Step(StepId.SAMPLES, 1, "Name samples", "Name the samples",
+         "Say what's in each lane: its name, its kind, each treatment and which replicate it is.",
+         Stage.LANES, "Click a cell above a lane or in the table to edit it · paste a plan from Excel"),
+    Step(StepId.BACKGROUND, 2, "Background", "Check the background",
+         "The dashed line in the lane profile is what's subtracted. It should hug the baseline "
+         "between bands, never cut through one.",
+         Stage.BANDS, "Click a lane to see its profile and background"),
+    Step(StepId.BANDS, 2, "Find bands", "Check the bands",
+         "Every band should have a box. Double-click to add one, right-click to delete it, "
+         "Shift + drag to set the exact rows.",
+         Stage.BANDS, "Double-click to add a band · Shift + drag for an exact window · right-click to delete"),
+    Step(StepId.PROTEINS, 2, "Name proteins", "Name the proteins",
+         "Bands at the same height across lanes form a row. Name each row beside the blot and say "
+         "what it's for.",
+         Stage.BANDS, "Click a dashed row beside the blot to name it"),
+    Step(StepId.SIZES, 2, "Sizes", "Read the sizes",
+         "The ladder lane gives every band a size in kDa.",
+         Stage.BANDS, "This step is optional for now", coming="Phase 6"),
+    Step(StepId.NORMALISE, 3, "Normalise", "Normalise",
+         "Divide each protein by a loading control in the same lane, then compare each lane with "
+         "a control lane.",
+         Stage.NORMALIZE, "Click a lane to see its numbers"),
+    Step(StepId.COMPARE, 3, "Compare", "Compare the groups",
+         "Each group's mean, spread and fold change, from the factors you gave the lanes.",
+         Stage.COMPARE, "Pick a protein at the top · Ctrl + C copies a table"),
+    Step(StepId.FIGURE, 3, "Figure", "Make the figure",
+         "Cropped strips for each protein with the treatment grid, laid out for a journal.",
+         Stage.COMPARE, "A preview of the planned figure", coming="Phase 8"),
+    Step(StepId.EXPORT, 3, "Export", "Export",
+         "Pick what you need, or a preset. Every file carries the methods and the settings used.",
+         Stage.COMPARE, "Presets pick a set in one click"),
+)  # fmt: skip
+
+BY_ID = {s.id: s for s in STEPS}
+
+
+def steps_in(group: int) -> list[Step]:
+    return [s for s in STEPS if s.group == group]
+
+
+class Mark(StrEnum):
+    """How a checklist item is shown: ticked, needs the user, or for information."""
+
+    OK = "ok"
+    WARN = "warn"
+    INFO = "info"
+
+
+@dataclass(frozen=True)
+class Item:
+    mark: Mark
+    text: str
+    fix: str = ""  # a BlotSession.apply_fix id
+    fix_label: str = ""
+
+
+def _issue(issue: Issue) -> Item:
+    mark = Mark.INFO if issue.severity == Severity.INFO else Mark.WARN
+    return Item(mark, issue.message, issue.fix, "Fix" if issue.fix else "")
+
+
+def _issues(session: BlotSession, *checks: qc.Check) -> list[Item]:
+    ctx = session.qc_context()
+    return [_issue(i) for check in checks for i in check(ctx)]
+
+
+# ── One function per step ────────────────────────────────────────────────
+
+
+def _image(s: BlotSession) -> list[Item]:
+    image, measured = s.blot_image(), s.measured()
+    if image is None or measured is None:
+        return [Item(Mark.WARN, "Open a blot image to start.")]
+    items = []
+    if image.bit_depth > 8:
+        items.append(Item(Mark.OK, f"{image.bit_depth}-bit image"))
+    items += _issues(s, qc.eight_bit)
+    clipped = int(measured.saturated.sum())
+    frame = s.band_table().frame
+    in_bands = int(frame["saturated"].sum()) if not frame.empty else 0
+    if not clipped:
+        items.append(Item(Mark.OK, "No saturated pixels"))
+    elif in_bands:
+        items.append(
+            Item(
+                Mark.WARN,
+                f"{in_bands} band{'s are' if in_bands > 1 else ' is'} saturated (red on the blot)",
+            )
+        )
+    else:
+        items.append(
+            Item(Mark.INFO, f"{clipped} saturated pixels, none in a band (dust or specks)")
+        )
+    polarity = "dark on a light membrane" if measured.dark_bands else "light on a dark membrane"
+    items.append(Item(Mark.INFO, f"Bands are {polarity} (detected)"))
+    return items
+
+
+def _straighten(s: BlotSession) -> list[Item]:
+    entry = s.membrane.image
+    if entry is None:
+        return []
+    angle = entry.orientation.angle
+    turned = (
+        Item(Mark.OK, f"Turned {angle:+.2f}°")
+        if angle
+        else Item(Mark.INFO, "Not turned. Use Auto if the bands slope.", "auto_orient", "Auto")
+    )
+    return [turned, Item(Mark.INFO, "Wells should be at the top: turn 90° or flip if not")]
+
+
+def _crop(s: BlotSession) -> list[Item]:
+    entry = s.membrane.image
+    if entry is None:
+        return []
+    items = [
+        Item(Mark.OK, f"Cropped to {entry.crop.width} × {entry.crop.height} px")
+        if entry.crop
+        else Item(Mark.INFO, "The whole image is searched for lanes")
+    ]
+    count = len(entry.exclusions)
+    items.append(
+        Item(Mark.OK, f"{count} region{'s' if count != 1 else ''} excluded")
+        if count
+        else Item(Mark.INFO, "Nothing excluded")
+    )
+    return items
+
+
+def _lanes(s: BlotSession) -> list[Item]:
+    count = len(s.membrane.lanes)
+    items = [Item(Mark.OK, f"{count} lanes found")] if count else []
+    return items + _issues(s, qc.no_lanes, qc.lane_count_mismatch)
+
+
+def _samples(s: BlotSession) -> list[Item]:
+    plan = s.membrane.plan
+    unnamed = _issues(s, qc.unnamed_samples)
+    if unnamed:
+        items = unnamed
+    elif len(plan):
+        items = [Item(Mark.OK, "Every sample lane is named")]
+    else:
+        items = [Item(Mark.WARN, "No lane is named yet")]
+    items += _issues(s, qc.no_ladder)
+    if plan.factor_names:
+        items.append(Item(Mark.OK, "Factors: " + ", ".join(plan.factor_names)))
+    else:
+        items.append(Item(Mark.INFO, "No factors yet. Add one (e.g. Treatment) to compare groups."))
+    return items
+
+
+def _background(s: BlotSession) -> list[Item]:
+    method, _ = s.method("background")
+    return [Item(Mark.OK, f"Background: {method.label.lower()}")]
+
+
+def _bands(s: BlotSession) -> list[Item]:
+    m = s.membrane
+    items = []
+    if m.bands:
+        lanes = len({b.lane for b in m.bands})
+        items.append(Item(Mark.OK, f"{len(m.bands)} bands in {lanes} lanes"))
+    return items + _issues(s, qc.no_bands, qc.saturated_bands, qc.faint_bands)
+
+
+_ROLE_WORDS = {
+    TargetRole.TARGET: "target",
+    TargetRole.LOADING: "loading control",
+    TargetRole.TOTAL_PROTEIN: "total protein",
+}
+
+
+def _proteins(s: BlotSession) -> list[Item]:
+    rows = s.band_table().rows
+    named = [r for r in rows if r.named]
+    unnamed = [r for r in rows if not r.named]
+    items = [Item(Mark.OK, f"{r.name} named ({_ROLE_WORDS[r.role]})") for r in named]
+    if unnamed:
+        count = len(unnamed)
+        items.append(Item(Mark.WARN, f"{count} row{'s' if count > 1 else ''} still unnamed"))
+    if not rows:
+        items.append(Item(Mark.WARN, "No rows of bands yet", "find_bands", "Find bands"))
+    return items
+
+
+def _sizes(s: BlotSession) -> list[Item]:
+    ladders = s.membrane.plan.indices(LaneKind.LADDER)
+    ladder = (
+        Item(Mark.OK, "Ladder in lane " + ", ".join(str(i + 1) for i in ladders))
+        if ladders
+        else Item(Mark.INFO, "No lane is marked as the ladder")
+    )
+    return [ladder, Item(Mark.INFO, "Sizes in kDa arrive in Phase 6. You can skip this step.")]
+
+
+def _normalise(s: BlotSession) -> list[Item]:
+    norm = s.membrane.normalization
+    items = []
+    if norm.loading_target:
+        items.append(Item(Mark.OK, f"Normalised to {norm.loading_target}"))
+    else:
+        loading = [t.name for t in s.membrane.targets if t.role == TargetRole.LOADING]
+        fix = f"loading:{loading[0]}" if loading else ""
+        items.append(
+            Item(Mark.WARN, "Choose a loading control", fix, f"Use {loading[0]}" if loading else "")
+        )
+    if norm.control_lane is not None:
+        items.append(Item(Mark.OK, f"Compared with {s.membrane.plan.lane_name(norm.control_lane)}"))
+    samples = s.membrane.plan.indices(LaneKind.SAMPLE)
+    if norm.control_lane is None:
+        fix = f"control:{samples[0]}" if samples else ""
+        name = s.membrane.plan.lane_name(samples[0]) if samples else ""
+        items.append(Item(Mark.WARN, "Choose a control lane", fix, f"Use {name}" if name else ""))
+    clipped = s.results().frame
+    if not clipped.empty and clipped["saturated"].any():
+        items.append(Item(Mark.WARN, "Some values are saturated: they show as ≥"))
+    return items
+
+
+def _compare(s: BlotSession) -> list[Item]:
+    plan = s.membrane.plan
+    items = []
+    if not s.membrane.normalization.loading_target:
+        items.append(Item(Mark.WARN, "Raw values: normalise first for fair comparisons"))
+    groups = group_labels(plan)
+    sizes = sorted({len(v) for v in groups.values()}) if groups else []
+    if len(groups) >= 2:
+        n = f"n = {sizes[0]}" if len(sizes) == 1 else f"n = {sizes[0]}–{sizes[-1]}"
+        items.append(Item(Mark.OK, f"{len(groups)} groups, {n}"))
+    else:
+        items.append(
+            Item(Mark.WARN, "Give the lanes a factor (Name samples) to make groups to compare")
+        )
+    items.append(Item(Mark.INFO, "Statistical tests arrive in Phase 7"))
+    return items
+
+
+def _figure(s: BlotSession) -> list[Item]:
+    named = [t for t in s.membrane.targets if t.named]
+    return [
+        Item(Mark.OK, f"{len(named)} proteins to show")
+        if named
+        else Item(Mark.WARN, "Name a protein first"),
+        Item(Mark.INFO, "Figure export arrives in Phase 8"),
+    ]
+
+
+def _export(s: BlotSession) -> list[Item]:
+    open_issues = [i for i in s.issues() if i.severity >= Severity.WARNING]
+    count = len(open_issues)
+    return [
+        Item(Mark.OK, "Methods text and citations included"),
+        Item(Mark.OK, "The image's checksum is recorded"),
+        Item(Mark.WARN, f"{count} open issue{'s' if count > 1 else ''} will be listed")
+        if count
+        else Item(Mark.OK, "No open issues"),
+    ]
+
+
+_CHECKLISTS: dict[StepId, Callable[[BlotSession], list[Item]]] = {
+    StepId.IMAGE: _image,
+    StepId.STRAIGHTEN: _straighten,
+    StepId.CROP: _crop,
+    StepId.LANES: _lanes,
+    StepId.SAMPLES: _samples,
+    StepId.BACKGROUND: _background,
+    StepId.BANDS: _bands,
+    StepId.PROTEINS: _proteins,
+    StepId.SIZES: _sizes,
+    StepId.NORMALISE: _normalise,
+    StepId.COMPARE: _compare,
+    StepId.FIGURE: _figure,
+    StepId.EXPORT: _export,
+}
+
+
+def checklist(session: BlotSession, step: StepId) -> list[Item]:
+    """What is right and what still needs the user at `step`."""
+    if session.membrane.image is None:
+        return [Item(Mark.WARN, "Open a blot image to start.")]
+    return _CHECKLISTS[step](session)
+
+
+def needs_attention(items: list[Item]) -> bool:
+    return any(i.mark == Mark.WARN for i in items)

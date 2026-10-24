@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-from dataclasses import replace
 
 import pandas as pd
 from karcytics_sdk.plugin import BioLineEdit, BioMenu
@@ -52,13 +51,7 @@ class PlanHeader(AlignedView):
         return QRectF(left + 1, 2 + row * ROW_HEIGHT, right - left - 2, ROW_HEIGHT - 2)
 
     def _value(self, spec: LaneSpec, row: str) -> str:
-        if row == "Name":
-            return spec.name
-        if row == "Kind":
-            return spec.kind.label
-        if row == "Replicate":
-            return spec.replicate
-        return spec.factor(row)
+        return spec.cell(row)
 
     def paint(self, painter: QPainter) -> None:
         rows = self._rows()
@@ -133,19 +126,8 @@ class PlanHeader(AlignedView):
             self._edit_text(lane, row, self._cell(lane, r))
 
     def _write(self, lane: int, row: str, value: str) -> None:
-        spec = self._plan.spec(lane)
-        if row == "Name":
-            spec = replace(spec, name=value)
-        elif row == "Replicate":
-            spec = replace(spec, replicate=value)
-        else:
-            spec = spec.with_factor(row, value)
-        plan = (
-            self._plan
-            if len(self._plan) >= len(self._lanes)
-            else self._plan.resized(len(self._lanes))
-        )
-        self.plan_edited.emit(plan.with_spec(lane, spec))
+        plan = self._plan.covering(len(self._lanes))
+        self.plan_edited.emit(plan.with_spec(lane, plan.spec(lane).with_cell(row, value)))
 
     def _choose_kind(self, lane: int, where) -> None:
         menu = BioMenu(self)
@@ -155,12 +137,7 @@ class PlanHeader(AlignedView):
         menu.exec(where)
 
     def _set_kind(self, lane: int, kind: LaneKind) -> None:
-        plan = (
-            self._plan
-            if len(self._plan) >= len(self._lanes)
-            else self._plan.resized(len(self._lanes))
-        )
-        self.plan_edited.emit(plan.with_spec(lane, replace(plan.spec(lane), kind=kind)))
+        self.plan_edited.emit(self._plan.covering(len(self._lanes)).with_kind(lane, kind))
 
     def _edit_text(self, lane: int, row: str, rect: QRectF) -> None:
         if self._editor is not None:
@@ -239,3 +216,42 @@ class ResultsStrip(AlignedView):
             painter.drawText(
                 QRectF(left, base + 2, right - left, 14), Qt.AlignmentFlag.AlignCenter, label
             )
+
+
+class ColumnProfile(AlignedView):
+    """Signal summed down each column, under its column: lanes are hills, the gaps are dips."""
+
+    def __init__(self, axis: LaneAxis, parent: QWidget | None = None) -> None:
+        super().__init__(axis, parent)
+        self.setFixedHeight(72)
+        self._values: list[float] = []
+        self._lanes = LaneGeometry()
+
+    def set_profile(self, values: list[float], lanes: LaneGeometry) -> None:
+        self._values, self._lanes = values, lanes
+        self.update()
+
+    def paint(self, painter: QPainter) -> None:
+        painter.setPen(QPen(QColor(Colors.FG_SECONDARY)))
+        painter.drawText(
+            QRectF(2, 4, LABEL_WIDTH - 4, 40), Qt.AlignmentFlag.AlignLeft, "Column\nprofile"
+        )
+        if not self._values:
+            return
+        low, high = min(self._values), max(self._values)
+        span = high - low or 1.0
+        base, room = self.height() - 6, self.height() - 14
+        step = max(1, len(self._values) // max(self.width(), 1))
+        points = [
+            QPointF(self.axis.x_in(self, x), base - room * (self._values[x] - low) / span)
+            for x in range(0, len(self._values), step)
+        ]
+        points = [p for p in points if p.x() >= LABEL_WIDTH]
+        painter.setPen(QPen(QColor(Colors.ACCENT_PRIMARY), 1.3))
+        painter.drawPolyline(points)
+        painter.setPen(QPen(QColor(Colors.ACCENT_WARNING), 1, Qt.PenStyle.DashLine))
+        for lane in self._lanes.lanes:
+            for x in (lane.left, lane.right):
+                sx = self.axis.x_in(self, x)
+                if sx >= LABEL_WIDTH:
+                    painter.drawLine(QPointF(sx, 4), QPointF(sx, base))

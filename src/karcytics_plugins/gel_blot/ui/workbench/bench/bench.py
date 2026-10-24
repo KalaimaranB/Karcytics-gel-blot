@@ -1,65 +1,62 @@
-"""The bench: the canvas in the middle and every aligned view around it, in one grid.
+"""The bench: the blot in the middle and, around it, only what the open step needs.
 
-┌───────┬─────────────────┬──────────┬────────────┐
-│       │ plan header     │          │            │
-├───────┼─────────────────┼──────────┼────────────┤
-│ ruler │ blot canvas     │ targets  │ lane trace │
-├───────┼─────────────────┼──────────┼────────────┤
-│       │ results strip   │          │ readout    │
-└───────┴─────────────────┴──────────┴────────────┘
+┌───────┬─────────────────┬──────────┬──────────────────────┐
+│       │ plan header     │          │                      │
+├───────┼─────────────────┼──────────┼──────────────────────┤
+│ ruler │ blot canvas     │ targets  │ the step's pane      │
+├───────┼─────────────────┼──────────┴──────────────────────┤
+│       │ strip           │ what the strip shows            │
+└───────┴─────────────────┴─────────────────────────────────┘
+
+The header shows from Find lanes on, the targets column while bands are
+checked and named, and the strip under the lanes for Find lanes (column
+profile) and Normalise (results). ``show_step`` sets all of that.
 """
 
 from __future__ import annotations
 
 from karcytics_sdk.plugin import BioCaptionLabel
-from karcytics_sdk.plugin.theme_fallback import theme_manager
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QGridLayout, QLabel, QWidget
+from PySide6.QtWidgets import QGridLayout, QStackedWidget, QWidget
 
+from ....analysis.session import BlotSession
+from ....analysis.steps import BY_ID, Step, StepId
 from .blot_canvas import BlotCanvas
-from .column_views import PlanHeader, ResultsStrip
+from .column_views import ColumnProfile, PlanHeader, ResultsStrip
 from .lane_axis import LaneAxis
+from .panes import (
+    CropPane,
+    ImagePane,
+    LanesPane,
+    NormalisePane,
+    Pane,
+    SamplesPane,
+    SizesPane,
+    StraightenPane,
+    TracePane,
+)
 from .selection import Selection
-from .side_views import LaneTraceView, SizeRuler, TargetColumn
+from .side_views import SizeRuler, TargetColumn
 
 GESTURES = (
     ("Click", "Select a lane or band"),
-    ("Drag a dashed line", "Move a lane edge (Lanes step)"),
-    ("Double-click in a lane", "Add a band there"),
-    ("Shift + drag in a lane", "Integrate exactly the rows you drag over"),
+    ("Drag a lane edge", "Move it (Find lanes)"),
+    ("Double-click in a lane", "Add a band there (Find bands)"),
+    ("Shift + drag in a lane", "Measure exactly the rows you drag over"),
     ("Right-click", "Split, merge or gap lanes; delete a band"),
-    ("Wheel / Ctrl + drag", "Zoom / pan; every aligned view follows"),
-    ("Ctrl+Z / Ctrl+Shift+Z", "Undo / redo"),
-    ("?", "Show or hide this list"),
+    ("Wheel · Ctrl + drag", "Zoom · pan; the views around the blot follow"),
+    ("← → · ↑ ↓", "Previous or next lane · band"),
+    ("Ctrl + Enter", "Continue to the next step"),
+    ("Ctrl + Z · Ctrl + Shift + Z", "Undo · redo"),
+    ("?", "Show or hide this card"),
 )
 
-
-class ShortcutsOverlay(QLabel):
-    """The gesture list, shown over the canvas with "?"."""
-
-    def __init__(self, parent: QWidget) -> None:
-        super().__init__(parent)
-        rows = "".join(f"<tr><td><b>{g}</b>&nbsp;&nbsp;</td><td>{a}</td></tr>" for g, a in GESTURES)
-        self.setText(f"<table cellpadding='3'>{rows}</table>")
-        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.hide()
-        theme_manager.apply_style(
-            self,
-            "background: {BG_DARKEST}; color: {FG_PRIMARY}; border: 1px solid {BORDER}; "
-            "border-radius: 8px; padding: 12px;",
-        )
-
-    def toggle(self) -> None:
-        parent = self.parentWidget()
-        if parent is not None:
-            self.setGeometry(parent.rect().adjusted(40, 40, -40, -40))
-        self.setVisible(not self.isVisible())
-        self.raise_()
+_TARGET_STEPS = {StepId.BANDS, StepId.PROTEINS, StepId.SIZES, StepId.NORMALISE}
+_PANE_WIDTH = 330
 
 
 class Bench(QWidget):
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, session: BlotSession, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.selection = Selection(self)
         self.canvas = BlotCanvas()
@@ -68,12 +65,35 @@ class Bench(QWidget):
         self.header = PlanHeader(self.axis)
         self.ruler = SizeRuler(self.axis)
         self.targets = TargetColumn(self.axis)
-        self.trace = LaneTraceView(self.axis)
         self.strip = ResultsStrip(self.axis)
-        self.readout = BioCaptionLabel("")
-        self.readout.setWordWrap(True)
-        self.readout.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        self.shortcuts = ShortcutsOverlay(self.canvas)
+        self.columns = ColumnProfile(self.axis)
+        self.strip_note = BioCaptionLabel("")
+        self.strip_note.setWordWrap(True)
+        self.strip_note.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+        self.strip_note.setContentsMargins(12, 0, 6, 0)
+
+        s, sel, axis = session, self.selection, self.axis
+        self.samples = SamplesPane(s, sel)
+        self.panes: dict[StepId, Pane] = {
+            StepId.IMAGE: ImagePane(s, sel),
+            StepId.STRAIGHTEN: StraightenPane(s, sel),
+            StepId.CROP: CropPane(s, sel),
+            StepId.LANES: LanesPane(s, sel),
+            StepId.SAMPLES: self.samples,
+            StepId.BACKGROUND: TracePane(s, sel, axis, "Lane profile"),
+            StepId.BANDS: TracePane(s, sel, axis, "Lane profile"),
+            StepId.PROTEINS: TracePane(s, sel, axis, "Lane profile"),
+            StepId.SIZES: SizesPane(s, sel, axis),
+            StepId.NORMALISE: NormalisePane(s, sel),
+        }
+        self.beside = QStackedWidget()
+        self.beside.setMinimumWidth(_PANE_WIDTH)
+        for pane in self.panes.values():
+            self.beside.addWidget(pane)
+        self.strips = QStackedWidget()
+        self.strips.addWidget(self.columns)
+        self.strips.addWidget(self.strip)
+        self.step: Step = BY_ID[StepId.IMAGE]
 
         grid = QGridLayout(self)
         grid.setContentsMargins(0, 0, 0, 0)
@@ -82,8 +102,32 @@ class Bench(QWidget):
         grid.addWidget(self.ruler, 1, 0)
         grid.addWidget(self.canvas, 1, 1)
         grid.addWidget(self.targets, 1, 2)
-        grid.addWidget(self.trace, 1, 3)
-        grid.addWidget(self.strip, 2, 0, 1, 2)
-        grid.addWidget(self.readout, 2, 2, 1, 2)
-        grid.setColumnStretch(1, 1)
+        grid.addWidget(self.beside, 1, 3)
+        grid.addWidget(self.strips, 2, 0, 1, 2)
+        grid.addWidget(self.strip_note, 2, 2, 1, 2)
+        grid.setColumnStretch(1, 3)
+        grid.setColumnStretch(3, 2)
         grid.setRowStretch(1, 1)
+
+    @property
+    def pane(self) -> Pane | None:
+        return self.panes.get(self.step.id)
+
+    def show_step(self, step: Step) -> None:
+        """Show the parts of the bench `step` uses, and let the canvas do what it allows."""
+        self.step = step
+        at = step.index
+        lanes_on = at >= BY_ID[StepId.LANES].index
+        self.header.setVisible(lanes_on)
+        self.targets.setVisible(step.id in _TARGET_STEPS)
+        strip = {StepId.LANES: self.columns, StepId.NORMALISE: self.strip}.get(step.id)
+        self.strips.setVisible(strip is not None)
+        self.strip_note.setVisible(strip is not None)
+        if strip is not None:
+            self.strips.setCurrentWidget(strip)
+        pane = self.pane
+        if pane is not None:
+            self.beside.setCurrentWidget(pane)
+        self.canvas.set_marks_visible(lanes_on, at >= BY_ID[StepId.BANDS].index)
+        self.canvas.set_edges_editable(step.id == StepId.LANES)
+        self.canvas.show_level_guides(step.id == StepId.STRAIGHTEN)

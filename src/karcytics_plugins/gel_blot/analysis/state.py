@@ -40,6 +40,7 @@ Three image fields form a deliberate pipeline:
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -231,14 +232,19 @@ class GelBlotState(PluginState):
 
     version: int = 1
     membrane: dict = field(default_factory=dict)
+    steps_done: list = field(default_factory=list)  # the workbench steps the user confirmed
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> GelBlotState:
-        return cls(version=int(data.get("version", 1)), membrane=dict(data.get("membrane", {})))
+        return cls(
+            version=int(data.get("version", 1)),
+            membrane=dict(data.get("membrane", {})),
+            steps_done=[str(s) for s in data.get("steps_done", [])],
+        )
 
     @classmethod
-    def of(cls, membrane: Membrane) -> GelBlotState:
-        return cls(membrane=membrane.to_dict())
+    def of(cls, membrane: Membrane, steps_done: Iterable[str] = ()) -> GelBlotState:
+        return cls(membrane=membrane.to_dict(), steps_done=sorted(steps_done))
 
     def to_membrane(self) -> Membrane:
         if self.version != 1:

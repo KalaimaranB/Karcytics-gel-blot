@@ -29,6 +29,8 @@ from ....analysis.model.geometry import LaneGeometry, Rect
 
 #: How close (screen px) the pointer must be to a lane edge to grab it.
 EDGE_GRAB_PX = 5
+#: Dashed guides drawn across the image while straightening.
+LEVEL_GUIDES = 11
 
 
 class Tool(Enum):
@@ -65,6 +67,7 @@ class BlotCanvas(ImageView):
         self._drag_start: QPointF | None = None
         self._drag_item: QGraphicsLineItem | QGraphicsRectItem | None = None
         self._overlay_item: QGraphicsPixmapItem | None = None
+        self._focus: QRectF | None = None
         for bar in (self.horizontalScrollBar(), self.verticalScrollBar()):
             bar.valueChanged.connect(self.view_changed)
         self.zoom_changed.connect(self.view_changed)
@@ -78,6 +81,10 @@ class BlotCanvas(ImageView):
 
     # ── Modes ────────────────────────────────────────────────────────────
 
+    @property
+    def tool(self) -> Tool:
+        return self._tool
+
     def set_tool(self, tool: Tool) -> None:
         self._tool = tool
         self.viewport().setCursor(
@@ -87,11 +94,48 @@ class BlotCanvas(ImageView):
     def set_edges_editable(self, editable: bool) -> None:
         self._edges_editable = editable
 
+    def set_marks_visible(self, lanes: bool, bands: bool) -> None:
+        """Show or hide the lane frames and band boxes (the early steps hide them)."""
+        self.set_layer_visible("lanes", lanes)
+        self.set_layer_visible("bands", bands)
+
+    def set_focus(self, rect: Rect | None) -> None:
+        """Fit the view to `rect` (the crop) instead of the whole image, from now on."""
+        focus = None if rect is None else QRectF(rect.x, rect.y, rect.width, rect.height)
+        if focus != self._focus:
+            self._focus = focus
+            if self.has_image:
+                self.fit_to_view()
+
+    def preview_rotation(self, degrees: float) -> None:
+        """Turn the shown image by `degrees` (anticlockwise) at once, before the real straighten runs."""
+        item = self._image_item
+        if item is not None:
+            item.setTransformOriginPoint(item.boundingRect().center())
+            item.setRotation(-degrees)
+
+    def show_level_guides(self, visible: bool) -> None:
+        """Dashed horizontal lines across the image to line the bands up with."""
+        self.clear_layer("guides")
+        if not visible or not self.has_image:
+            return
+        self.layer("guides", z=7)
+        rect = self.image_rect
+        pen = _pen(Colors.ACCENT_PRIMARY, 1.0, Qt.PenStyle.DashLine)
+        steps = LEVEL_GUIDES + 1
+        for i in range(1, steps):
+            y = rect.top() + rect.height() * i / steps
+            line = QGraphicsLineItem(rect.left(), y, rect.right(), y)
+            line.setPen(pen)
+            line.setOpacity(0.55)
+            self.add_to_layer("guides", line)
+
     # ── Drawing ──────────────────────────────────────────────────────────
 
     def show_image(self, display: np.ndarray, saturated: np.ndarray, keep_view: bool) -> None:
         """Show `display` (grey, 0–1) with the clipped pixels of `saturated` tinted."""
         self.set_array(display, keep_view=keep_view)
+        self.preview_rotation(0.0)
         self._show_saturation(saturated)
         self.view_changed.emit()
 
@@ -276,4 +320,6 @@ class BlotCanvas(ImageView):
 
     def fit_to_view(self) -> None:
         super().fit_to_view()
+        if self._focus is not None and self.has_image:
+            self.fitInView(self._focus.adjusted(-8, -8, 8, 8), Qt.AspectRatioMode.KeepAspectRatio)
         self.view_changed.emit()
