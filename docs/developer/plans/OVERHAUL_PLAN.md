@@ -93,7 +93,7 @@ Kept locally in `tests/data/private/` (gitignored, because the repo is public).
 **`western_chemi_01.png`** (chemiluminescent):
 - An 8-bit RGBA export. The alpha channel isn't fully opaque (237–246) and the RGB channels aren't identical, so the reader must handle both properly instead of calling `rgb2gray`.
 - Maximum value 216, so it's probably rescaled by the imager software. Treat it as display-scaled data and say so in QC.
-- Bands are dark on light; there are two wide, touching sample lanes and a ladder on the right.
+- Bands are dark on light. Three lanes (confirmed by the user, 2026-10-23): two experimental lanes, one LPS-stimulated and one unstimulated, then the **control** on the right, which has the strongest bands. **There is no ladder on this image**, so its molecular weights can only come from placing it on the Ponceau, where the ladder is visible.
 - Black dust specks (1,545 pixels at 0) and pale blotches.
 - It looks like **a piece of a larger membrane**.
 
@@ -105,9 +105,9 @@ Kept locally in `tests/data/private/` (gitignored, because the repo is public).
 What this means for the plan:
 1. **Images can cover part of a membrane.** An image needs a *placement* in membrane coordinates (a similarity transform, optionally mirrored), found by matching landmarks such as ladder bands. Phase correlation only works between images with the same framing.
 2. **Phone photos are a real input.** They need membrane straightening (four-corner perspective correction), illumination flattening, a membrane ROI, and a stain-aware colour-to-signal conversion (colour deconvolution with a red-stain vector).
-3. **Prestained ladders are coloured**, so a colour photo can identify the ladder lane and its marker bands.
+3. **Prestained ladders are coloured**, so a colour photo can identify the ladder lane and its marker bands. Since the chemi image has no ladder, this is also where its molecular weights come from (through placement).
 4. **Artifacts are common.** The tool needs speckle and blotch detection as a QC check, and an *exclude region* brush whose pixels are filled from the surrounding background.
-5. **The lane finder fails on this image** (measured 2026-10-23). Asked for 3 lanes, it puts one in the empty left margin (centre 44 px) and merges the second sample lane with the ladder (centre 375 px). The real centres are about 152, 268 and 367 px. The lane count from the loading plan should constrain the finder, and the finder should look for lane-shaped signal rather than dark mass.
+5. **The lane finder fails on this image** (measured 2026-10-23). Asked for 3 lanes, it puts one in the empty left margin (centre 44 px) and merges the second experimental lane with the control lane (centre 375 px). The real centres are about 152, 268 and 367 px. The lane count from the loading plan should constrain the finder, and the finder should look for lane-shaped signal rather than dark mass.
 
 ### 2.7 Test gap (closed in Phase 0)
 - 11 test files.
@@ -132,13 +132,14 @@ Each row is a test in `tests/functional/` (the bugs as strict xfails).
 ## 3. Ground rules
 
 1. **SDK first, SDK to the max.** Before writing a widget, dialog, task runner, form, logger, undo stack, citation or image reader, use the SDK's (see [§5](#5-sdk-usage-map)). The doctor is the referee: new and rewritten files must have **zero** doctor warnings, and the baseline only ever goes down.
-2. **What goes into the SDK.** Code moves into the SDK only when ≥2 plugins use it, now or as soon as it lands (confirmed by the user 2026-10-22). Four things qualify, because CytoMetrics has local versions of or uses for them:
-   - the stage rail
-   - the parameter form
-   - an `ImageView` view-change signal
-   - experiment statistics
+2. **What goes into the SDK.** Code moves into the SDK only when ≥2 plugins use it, or another plugin clearly can and should, now or as soon as it lands (user, 2026-10-22 and 2026-10-23). When a second plugin already has its own copy, the move and that plugin's switch to the SDK happen in the same change. Each item was checked against the other plugins' code on 2026-10-23:
+   - the stage rail: CytoMetrics' `ui/widgets/step_bar.py` is the same one-line step bar, minus statuses
+   - the parameter form: CytoMetrics declares `parameters()` in six segmenters and builds `ui/params_form.py` from them
+   - illumination flattening: CytoMetrics' `segment/spheroid.illumination()` (polynomial background surface) is what Gel & Blot needs for phone photos
+   - the condition plot: CytoMetrics' `ui/widgets/comparison_plot.py` (replicate dots, mean, error bars) is Gel & Blot's Experiment plot
+   - statistics: CytoMetrics' replicate-aware `batch.condition_summary`/`condition_points`; the tests are new, and CytoMetrics' Conditions view and Flow's Comparisons tab should offer them
 
-   Everything blot-specific stays local. SDK changes land with a version bump before the Gel & Blot commit that needs them.
+   Rejected: an `ImageView.view_changed` signal. No other plugin aligns side views to a canvas, so it stays in Gel & Blot's `BlotCanvas`. Everything blot-specific stays local. SDK changes land with a version bump before the Gel & Blot commit that needs them.
 3. **SOLID in practice.**
    - `analysis/` never imports Qt.
    - Every algorithm family is a `Protocol` plus a registry, so adding one means adding a file, not editing a switch.
@@ -227,8 +228,9 @@ The mockup omits one thing: a **stage panel** on the right. It holds the instruc
 | Quality gates | `karcytics-sdk doctor --baseline`, `check-licenses`, `testing.contract`, `testing.ui_daemon` | — |
 | **New in SDK (Phase 1)** | `StageRail` (horizontal stepper with per-stage status) | CytoMetrics' local `StepBar`; the vertical `StepIndicator` doesn't fit a top bar |
 | **New in SDK (Phase 1)** | `Param` + `ParamsForm` (declared parameters → generated Basic/Advanced form) | CytoMetrics' `segment/base.Param` + `ui/params_form.py` |
-| **New in SDK (Phase 1)** | `ImageView.view_changed` signal (visible scene rect after zoom or pan) | Lets aligned views follow the canvas without subclass hacks |
-| **New in SDK (Phase 7)** | `contrib.stats` and `contrib.experiment`: grouping, summaries, tests, effect sizes, power (§7, Phase 7) | CytoMetrics' `batch.condition_summary` and experiment grouping |
+| **New in SDK (Phase 4)** | `contrib.imaging.illumination()` (smooth background surface, robust to objects) | CytoMetrics' `segment/spheroid.illumination()`, moved rather than copied |
+| **New in SDK (Phase 7)** | `contrib.stats` and `contrib.experiment`: grouping, summaries, tests, effect sizes, power (§7, Phase 7) | CytoMetrics' `batch.condition_summary`/`condition_points` and experiment grouping |
+| **New in SDK (Phase 7)** | `ConditionPlot` widget (replicate dots, mean ± SD/SEM/CI, significance brackets) | CytoMetrics' `ui/widgets/comparison_plot.py`, moved and extended |
 
 ## 6. Target architecture
 
@@ -273,7 +275,7 @@ karcytics_plugins/gel_blot
     panel.py          PluginBase: builds views, connects them to the session; nothing else
     start_page.py     drop/open image, sample blots, recent workflows, assay choice
     bench/
-      lane_axis.py    shared x/y mapping that the aligned views follow (from ImageView.view_changed)
+      lane_axis.py    shared x/y mapping that the aligned views follow (from BlotCanvas.view_changed)
       blot_canvas.py  ImageView + layers: lanes, bands, saturation, exclusions, selection, placement overlay
       plan_header.py  loading-plan rows aligned to lanes; inline edit; paste from spreadsheet
       mw_ruler.py     px → kDa/bp once calibrated
@@ -316,7 +318,7 @@ Every checkpoint ends with:
   - Parameter types: number (unit, range, step), integer, choice, bool, each with help text and a basic/advanced flag.
   - The form generates Basic and *Advanced* sections, offers reset to default, and saves "my defaults" through `PluginConfig`.
   - Ported from CytoMetrics' `Param` and `params_form.py`; CytoMetrics adopts it on its own schedule.
-- [ ] 1.3 `ImageView.view_changed` signal carrying the visible scene rect on zoom, pan, fit or resize.
+- ~~1.3 `ImageView.view_changed`~~ dropped on 2026-10-23: no second user. `BlotCanvas` (3.2) emits it locally.
 - [ ] 1.4 SDK version bump and release (waits on the user, as CytoMetrics' 1.7 did). Gel & Blot raises `karcytics-sdk>=` to match.
 
 ### Phase 2: domain model and session (no Qt)
@@ -340,7 +342,7 @@ Every checkpoint ends with:
 ### Phase 3: the new workbench (behind a preview switch until parity)
 - [ ] 3.1 Thin `panel.py` and the start page (drop/open, *Open a sample blot*, recent workflows). A *Use the new workbench (preview)* preference via `populate_preferences`; the old wizard stays the default. **Try live:** open an image in the new shell.
 - [ ] 3.2 The bench layout:
-  - `BlotCanvas` on `ImageView` with layers for lanes, bands, saturation, exclusions and selection.
+  - `BlotCanvas` on `ImageView` with layers for lanes, bands, saturation, exclusions and selection. It emits `view_changed` (the visible scene rect after zoom, pan, fit or resize) itself.
   - `LaneAxis` keeps the header, ruler, trace and strip aligned through zoom and pan.
   - The ruler shows px until a ladder is calibrated.
 - [ ] 3.3 Stage rail (SDK) and stage panel: instruction, primary action, `ParamsForm`, "Powered by" `CitationLabel`, issues with *Fix*.
@@ -374,7 +376,7 @@ Every checkpoint ends with:
 - [ ] 4.1 Membrane rail: add images, assign roles, read exposure and channel from metadata (editable), thumbnails, saturated %, placement status.
 - [ ] 4.2 **Photo straightening:**
   - Detect the membrane's four corners (or let the user drag them) and correct the perspective.
-  - Flatten the illumination and set a membrane ROI that excludes the paper or bench.
+  - Flatten the illumination and set a membrane ROI that excludes the paper or bench. The flattening is CytoMetrics' `illumination()`, moved into SDK `contrib.imaging` first (with its tests) and adopted by CytoMetrics in the same change, so there is one copy.
 - [ ] 4.3 **Placement:**
   - Landmark pairs (click the same ladder band in both images, ≥2 pairs → similarity, ≥3 → affine), with mirror detection and a residual readout.
   - Phase correlation for images with the same framing.
@@ -406,7 +408,7 @@ Every checkpoint ends with:
 ### Phase 7: Experiment mode and statistics ("the more the better")
 - [ ] 7.1 Experiment shelf; *Add membrane* copies the plan and targets from a template. A replicate number per membrane.
 - [ ] 7.2 Cross-blot scaling through a bridge sample on every blot, or per-blot control.
-- [ ] 7.3 SDK `contrib.stats` + `contrib.experiment` (generic; CytoMetrics adopts it for its condition summaries):
+- [ ] 7.3 SDK `contrib.stats` + `contrib.experiment` (generic). CytoMetrics replaces `condition_summary`/`condition_points` with it in the same change, and its Conditions view gains the tests; Flow's Comparisons tab is noted as a candidate in Flow's plan:
   - **Descriptives:** n, mean, SD, SEM, 95% CI, CV%, median, IQR; geometric mean and its CI for ratios.
   - **Assumption checks:** Shapiro–Wilk (normality), Levene and Brown–Forsythe (equal variance), Q–Q data. Each comes with a plain-language verdict.
   - **Two groups:** Student and Welch t-tests, paired t-test, Mann–Whitney U, Wilcoxon signed-rank, one-sample t-test against 1 (fold change).
@@ -427,7 +429,7 @@ Every checkpoint ends with:
   - Technical replicates (the same sample in several lanes) are averaged before testing, to guard against pseudoreplication.
 - [ ] 7.5 Stats view: pick the question; see the recommended test, the reason, and the assumption checks; switch to any other test.
   - Results tables give exact p, adjusted p, CI and effect size.
-  - Plots show replicate points plus mean ± SD/SEM/CI with significance brackets, on `LayeredMatplotlibCanvas`.
+  - Plots use the SDK `ConditionPlot`: CytoMetrics' `ComparisonPlot` moved into the SDK and given significance brackets and a CI option, with CytoMetrics switched over in the same change.
   - A written results paragraph goes into the report.
 
 ### Phase 8: Figure mode and reporting
@@ -474,7 +476,7 @@ Every checkpoint ends with:
 
 ## 10. Open questions for the user
 
-1. How do the two real images relate? Is the chemi image a piece cut from the membrane in the Ponceau photo, which lanes does it cover, was it imaged mirrored, and which targets were probed? The answer becomes the end-to-end test case for placement.
+1. The chemi image's lanes are known (unstimulated and LPS-stimulated experimental lanes, then the control). Still open: which of the first two is the LPS lane, which protein was probed, and where the chemi piece sits on the Ponceau membrane (which Ponceau lanes, and whether it was imaged mirrored). The answer becomes the end-to-end test case for placement.
 2. Which prestained ladder was used (the photo shows blue, pink and yellow-green markers)?
 3. Can the real images ever be published (as test data or a sample blot), or should they stay local for good?
 
@@ -483,7 +485,7 @@ Every checkpoint ends with:
 - 2026-10-22: UI first, wrapping today's algorithms, then correctness fixes (user's call). The accuracy bugs are recorded as strict xfails in Phase 0 so they can't be forgotten.
 - 2026-10-22: one workbench with progressive disclosure, no beginner/expert modes (KISS).
 - 2026-10-22: Ponceau and every other extra image become **image roles** on one membrane, which removes the parallel Ponceau pipeline.
-- 2026-10-22: SDK additions limited to what CytoMetrics also needs: `StageRail`, `Param`/`ParamsForm`, `ImageView.view_changed`, `contrib.stats`/`contrib.experiment`. The ≥2-plugins rule confirmed by the user.
+- 2026-10-22: SDK additions limited to what CytoMetrics also needs. The ≥2-plugins rule confirmed by the user. (Revised 2026-10-23, below.)
 - 2026-10-22: the new UI ships behind a preview preference until the parity gate (3.10), then the old wizard is deleted in the same phase.
 - 2026-10-23: rename everything to Gel & Blot: id `gel_blot`, package, repo, project (user: no one else uses it). Done first, in Phase 0, so later work isn't renamed twice.
 - 2026-10-23: no v1 workflow migration (none exist).
@@ -492,3 +494,5 @@ Every checkpoint ends with:
 - 2026-10-23: real images stay out of the public repo (`tests/data/private/`, gitignored) until the user approves publishing them.
 - 2026-10-23: §2.5.6 restated after measuring: the ±FWHM windows don't double-count at realistic separations; the real failure is close doublets merging into one band.
 - 2026-10-23: pip-audit flagged pillow, urllib3 and certifi in the locked dependencies of this repo and the Hub; both locks moved to fixed versions. pytest 8.4.2 has an advisory fixed only in 9.x; it is dev-only and pinned `<9.0`, so the pin is left for a separate change.
+- 2026-10-23: every planned SDK item checked against the other plugins' code, at the user's request. `ImageView.view_changed` dropped (no second user; kept in `BlotCanvas`). Added two things CytoMetrics already has and Gel & Blot would otherwise copy: `illumination()` (Phase 4) and the condition plot (Phase 7). Each moves into the SDK in the same change where CytoMetrics switches to it. The rule now reads "used by ≥2 plugins, or another plugin clearly can and should".
+- 2026-10-23: the chemi image's third lane is the control (strongest bands), not a ladder; the image has no ladder.
