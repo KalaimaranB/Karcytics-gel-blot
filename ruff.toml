@@ -80,6 +80,9 @@ known-first-party = ["karcytics_plugins"]
 "**/analysis/**/*.py" = [
     "PLR2004", "PLR0915", "PLR0912", "PLR0913", "PLR0911", "PLR0917", "C901",
 ]
+# Stage methods implement a family Protocol: every method takes the same
+# arguments whether or not it needs them.
+"**/analysis/stages/*.py" = ["ARG002"]
 "__init__.py" = ["TID251", "F401"]
 # Tests: relax style/complexity so tests stay readable
 "**/tests/**/*.py" = [

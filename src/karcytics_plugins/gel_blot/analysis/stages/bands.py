@@ -1,0 +1,165 @@
+"""Band finders: where the bands are in a lane's background-corrected profile."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+import numpy as np
+from karcytics_sdk.plugin.citations import MethodStep
+from karcytics_sdk.plugin.params import Param
+from numpy.typing import NDArray
+from scipy.ndimage import uniform_filter1d
+
+from ..peak_analysis import _band_likeness_score, detect_peaks
+from .registry import Method, Registry
+
+
+@dataclass(frozen=True)
+class Peak:
+    """A band found in one lane: peak row and integration window [top, bottom), in lane rows."""
+
+    position: int
+    top: int
+    bottom: int
+
+
+class BandFinder(Method, Protocol):
+    def find(
+        self, corrected: NDArray[np.float64], strip: NDArray[np.float64], params: dict[str, Any]
+    ) -> list[Peak]:
+        """Bands in `corrected` (signal above background, top to bottom).
+
+        `strip` is the lane's centre columns of signal, for checks that a
+        peak really is a band running across the lane.
+        """
+        ...
+
+
+BAND_FINDERS: Registry[BandFinder] = Registry("bands")
+
+
+def noise_level(corrected: NDArray[np.float64]) -> float:
+    """Pixel noise of a corrected profile: the MAD of what a 31-row smooth leaves (as σ)."""
+    residual = corrected - uniform_filter1d(corrected, size=31)
+    return max(float(np.median(np.abs(residual - np.median(residual)))) * 1.4826, 1e-6)
+
+
+class PeakBands:
+    id = "peaks"
+    label = "Peaks"
+    summary = (
+        "Finds peaks that stand clear of the noise, have a band's width and run across the lane."
+    )
+    citations: tuple[str, ...] = ("scipy2020",)
+
+    def parameters(self) -> list[Param]:
+        return [
+            Param(
+                "min_snr",
+                "Signal-to-noise at least",
+                "float",
+                3.0,
+                1,
+                20,
+                0.5,
+                help="How far above the noise a band's peak must rise. Lower finds fainter bands, and more noise.",
+            ),
+            Param(
+                "min_distance",
+                "Bands at least",
+                "int",
+                10,
+                3,
+                100,
+                unit="px",
+                help="The closest two bands may be. Bands closer than this count as one.",
+            ),
+            Param(
+                "max_width",
+                "Widest band",
+                "int",
+                80,
+                5,
+                500,
+                unit="px",
+                advanced=True,
+                help="Wider peaks are smears or background, not bands.",
+            ),
+            Param(
+                "min_width",
+                "Narrowest band",
+                "int",
+                3,
+                1,
+                50,
+                unit="px",
+                advanced=True,
+                help="Narrower peaks are specks of dust or noise.",
+            ),
+            Param(
+                "edge_margin",
+                "Ignore top and bottom",
+                "float",
+                5.0,
+                0,
+                25,
+                unit="%",
+                advanced=True,
+                help="Peaks this close to the ends of the lane are left out (edge and crop artefacts).",
+            ),
+        ]
+
+    def find(
+        self, corrected: NDArray[np.float64], strip: NDArray[np.float64], params: dict[str, Any]
+    ) -> list[Peak]:
+        n = len(corrected)
+        noise = noise_level(corrected)
+        peaks, props = detect_peaks(
+            corrected,
+            min_peak_height=max(0.02, noise * float(params["min_snr"])),
+            min_peak_distance=int(params["min_distance"]),
+            min_prominence=max(0.005, noise * 1.5),
+            max_peak_width=float(params["max_width"]),
+            min_peak_width=float(params["min_width"]),
+        )
+        margin = int(n * max(0.0, float(params["edge_margin"])) / 100)
+        found = []
+        for i, peak in enumerate(peaks):
+            if not margin <= peak <= n - 1 - margin:
+                continue
+            if _band_likeness_score(strip, int(peak)) < max(0.002, noise * 0.8):
+                continue
+            left, right = float(props["left_ips"][i]), float(props["right_ips"][i])
+            centre, width = (left + right) / 2, right - left
+            top = max(0, int(np.floor(centre - width)))
+            bottom = min(n, int(np.ceil(centre + width)) + 1)
+            found.append(Peak(int(peak), top, bottom))
+        return found
+
+    def describe(self, params: dict[str, Any]) -> MethodStep:
+        return MethodStep(
+            "Bands were detected as peaks of the background-corrected lane profile (scipy.signal.find_peaks)",
+            self.citations,
+            {
+                "minimum signal-to-noise": params["min_snr"],
+                "minimum separation": f"{params['min_distance']} px",
+            },
+        )
+
+
+BAND_FINDERS.register(PeakBands())
+
+
+def snap_peak(corrected: NDArray[np.float64], row: int, search: int = 18) -> int:
+    """The highest row of `corrected` within `search` rows of `row` (a click snapped to its band)."""
+    lo, hi = max(0, row - search), min(len(corrected), row + search + 1)
+    return lo + int(np.argmax(corrected[lo:hi])) if hi > lo else row
+
+
+def window_around(corrected: NDArray[np.float64], peak: int, reach: int = 35) -> tuple[int, int]:
+    """An integration window for a peak: from the lowest row above it to the lowest row below it."""
+    lo, hi = max(0, peak - reach), min(len(corrected), peak + reach + 1)
+    top = lo + int(np.argmin(corrected[lo : peak + 1]))
+    bottom = peak + int(np.argmin(corrected[peak:hi])) + 1
+    return top, max(bottom, top + 1)

@@ -1,6 +1,6 @@
 # Plan: turn Western Blot into the Gel & Blot workbench
 
-**Status:** Phases 0–1 done (2026-10-23); Phases 2–3 under way (the user approved running Phases 1–3 without pausing between them, reporting at the end of Phase 3). Resume from the first unchecked checkpoint in [Phases and checkpoints](#7-phases-and-checkpoints).
+**Status:** Phases 0–2 done (2026-10-23); Phase 3 under way (the user approved running Phases 1–3 without pausing between them, reporting at the end of Phase 3). Resume from the first unchecked checkpoint in [Phases and checkpoints](#7-phases-and-checkpoints).
 
 **Commits:** everything goes directly on `main` in this repo, `Karcytics-SDK` and `Karcytics-Distribution`. The Hub (`Karcytics`) keeps its `develop` + `chore/*` branch flow. At least one commit per checkpoint group, conventional-commit messages. Other sessions may have uncommitted edits in these repos, so stage by path.
 
@@ -322,22 +322,23 @@ Every checkpoint ends with:
 - [x] 1.4 SDK version bump and release (waits on the user, as CytoMetrics' 1.7 did). Gel & Blot raises `karcytics-sdk>=` to match. **Done locally:** SDK 3.3.0 committed; Gel & Blot and CytoMetrics require `>=3.3.0`. The PyPI release happens when the user pushes SDK `main`; neither plugin's CI can resolve until then.
 
 ### Phase 2: domain model and session (no Qt)
-- [ ] 2.1 `BlotImage` read through SDK `read_image`:
+- [x] 2.1 `BlotImage` read through SDK `read_image`:
   - The native dtype is kept and the raw array is never modified. Alpha is dropped and RGB is kept for the signal conversion. Detector max comes from the dtype or metadata, giving a saturation mask.
   - Orientation (rotate, flip, invert) is stored as a transform. Rotation resamples once, into a cached measured image.
   - Contrast is a display setting only (fixes §2.5.1–2 as a side effect of the model).
-- [ ] 2.2 `signal.py`: grey for grey images; the channel (or stain-vector deconvolution) that maximises stain contrast for colour images.
-- [ ] 2.3 `Geometry` protocol and `LaneGeometry`: edges, per-lane centrelines (straight for now), crop as an ROI.
-- [ ] 2.4 `LoadingPlan`: lane kinds, user-defined factor rows, biological-replicate ids, amounts. Parsing of text pasted from a spreadsheet (tab-separated) and CSV import.
-- [ ] 2.5 `Target`, `Placement` and `Membrane`.
-- [ ] 2.6 Stage protocols and registries. The first implementation in each family **wraps today's algorithm unchanged**, so the UI phase isn't blocked on fixes. Each declares its `Param`s, citations and `describe()`.
-- [ ] 2.7 `quantify.py` → `BandTable`; `results.py` → `ResultTable`. Exports and the results strip read only these.
-- [ ] 2.8 `qc.py` with the first checks: saturation, display-scaled 8-bit export, low signal-to-noise, no ladder, no control lane, sample lanes without a name. Each issue names its stage, and has a fix where one exists.
-- [ ] 2.9 `BlotSession`:
+- [x] 2.2 `signal.py`: grey for grey images; the channel (or stain-vector deconvolution) that maximises stain contrast for colour images. **Done:** grey, luminance, or the most contrasted channel (a Ponceau photo reads its green channel). Stain-vector deconvolution moves to Phase 4 with the colour ladder work. Band polarity comes from the median pixel (most of a blot is empty membrane); the legacy `auto_detect_inversion` missed light bands on a dark background.
+- [x] 2.3 `Geometry` protocol and `LaneGeometry`: edges, per-lane centrelines (straight for now), crop as an ROI.
+- [x] 2.4 `LoadingPlan`: lane kinds, user-defined factor rows, biological-replicate ids, amounts. Parsing of text pasted from a spreadsheet (tab-separated) and CSV import.
+- [x] 2.5 `Target`, `Placement` and `Membrane`. **Done:** `Target` (named rows; loose bands are grouped into unnamed rows so nothing is dropped) and `Membrane` (decisions only, immutable, the undo snapshot). `Placement` waits for Phase 4.3, its first user.
+- [x] 2.6 Stage protocols and registries. The first implementation in each family **wraps today's algorithm unchanged**, so the UI phase isn't blocked on fixes. Each declares its `Param`s, citations and `describe()`.
+- [x] 2.7 `quantify.py` → `BandTable`; `results.py` → `ResultTable`. Exports and the results strip read only these.
+- [x] 2.8 `qc.py` with the first checks: saturation, display-scaled 8-bit export, low signal-to-noise, no ladder, no control lane, sample lanes without a name. Each issue names its stage, and has a fix where one exists.
+- [x] 2.9 `BlotSession`:
   - Command methods (set orientation, set lanes, split/merge/gap, add/remove/adjust band, name target, set plan, exclude region, choose stage method or params).
   - A stage dependency graph that marks downstream stages stale.
   - Snapshots for the SDK `UndoHistory`.
-- [ ] 2.10 `GelBlotState` (`PluginState`) round-trip through the project manager. No v1 loader.
+  - **Done (2.1–2.10):** Qt-free, under `analysis/` (`model/`, `stages/`, `profile.py`, `quantify.py`, `results.py`, `qc.py`, `pipeline.py`, `derive.py`, `commands.py`, `session.py`; `GelBlotState` in `state.py`). Commands are grouped as `session.images`, `session.lanes` and `session.bands`; numbers are derived on demand and cached by their inputs, so undo and load need no bookkeeping. The default band finder gives the legacy `analyze_lane`'s positions and areas exactly (parity test), now read in signal space. Citations checked against Crossref: Otsu 1979, SciPy 1.0 (2020), scikit-image (2014). Both real images open in the session (8-bit flagged).
+- [x] 2.10 `GelBlotState` (`PluginState`) round-trip through the project manager. No v1 loader.
 
 ### Phase 3: the new workbench (behind a preview switch until parity)
 - [ ] 3.1 Thin `panel.py` and the start page (drop/open, *Open a sample blot*, recent workflows). A *Use the new workbench (preview)* preference via `populate_preferences`; the old wizard stays the default. **Try live:** open an image in the new shell.
@@ -495,4 +496,6 @@ Every checkpoint ends with:
 - 2026-10-23: §2.5.6 restated after measuring: the ±FWHM windows don't double-count at realistic separations; the real failure is close doublets merging into one band.
 - 2026-10-23: pip-audit flagged pillow, urllib3 and certifi in the locked dependencies of this repo and the Hub; both locks moved to fixed versions. pytest 8.4.2 has an advisory fixed only in 9.x; it is dev-only and pinned `<9.0`, so the pin is left for a separate change.
 - 2026-10-23: every planned SDK item checked against the other plugins' code, at the user's request. `ImageView.view_changed` dropped (no second user; kept in `BlotCanvas`). Added two things CytoMetrics already has and Gel & Blot would otherwise copy: `illumination()` (Phase 4) and the condition plot (Phase 7). Each moves into the SDK in the same change where CytoMetrics switches to it. The rule now reads "used by ≥2 plugins, or another plugin clearly can and should".
+- 2026-10-23 (Phase 2): the legacy tilt detector returns the edge of its search (±15°) when nothing is tilted; automatic straightening now ignores a result at the edge. It reads 7.25° on the user's chemi image, whose bands do slope; whether that is the right amount is for the Images stage (3.4) and Phase 5 to settle.
+- 2026-10-23 (Phase 2): manual bands follow their lane by position when lanes are split, merged or removed.
 - 2026-10-23: the chemi image's third lane is the ladder after all (the user corrected an earlier message). From the course protocol: target phospho-ERK1/2, J774A.1 ± LPS, ChemiDoc MP, Kaleidoscope ladder. The Kaleidoscope becomes the first ladder preset (6.1), with its values and colours checked against Bio-Rad's own document.

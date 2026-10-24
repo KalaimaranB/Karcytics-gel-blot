@@ -44,3 +44,14 @@ def test_lanes_found_in_the_chemi_image_sit_on_the_real_lanes(real_image):
     analyzer.run_auto(real_image(CHEMI), num_lanes=3)
     centres = [lane.center_x for lane in analyzer.state.lanes]
     assert centres == pytest.approx(CHEMI_LANE_CENTRES, abs=25)
+
+
+@pytest.mark.parametrize("name", [CHEMI, PONCEAU])
+def test_the_session_opens_each_image_and_flags_its_8_bits(real_image, name):
+    from karcytics_plugins.gel_blot.analysis.session import BlotSession
+
+    session = BlotSession()
+    session.open_image(real_image(name))
+    assert session.membrane.image.orientation.dark_bands is True
+    assert session.membrane.lanes.lanes and session.membrane.bands
+    assert any("8-bit" in issue.message for issue in session.issues())

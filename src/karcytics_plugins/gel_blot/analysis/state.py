@@ -49,6 +49,7 @@ from karcytics_sdk.plugin import PluginState
 from numpy.typing import NDArray
 
 from .lane_detection import LaneROI
+from .model.membrane import Membrane
 from .peak_analysis import DetectedBand
 
 
@@ -215,3 +216,28 @@ class AnalysisState(PluginState):
             )
             band.snr = b_data.get("snr", 0.0)
             self.bands.append(band)
+
+
+@dataclass
+class GelBlotState(PluginState):
+    """The workbench's saved state: the membrane, as plain JSON.
+
+    The membrane holds decisions only (paths, orientation, lanes, bands,
+    plan, targets, methods); pixels and numbers are recomputed on load.
+    ``version`` is the format of ``membrane``. There is no loader for the
+    old wizard's format: no workflows in it exist.
+    """
+
+    version: int = 1
+    membrane: dict = field(default_factory=dict)
+
+    @classmethod
+    def of(cls, membrane: Membrane) -> GelBlotState:
+        return cls(membrane=membrane.to_dict())
+
+    def to_membrane(self) -> Membrane:
+        if self.version != 1:
+            raise ValueError(
+                f"This workflow was saved by a newer Gel & Blot (format {self.version})."
+            )
+        return Membrane.from_dict(self.membrane)
