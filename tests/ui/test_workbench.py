@@ -96,10 +96,10 @@ def test_opening_an_image_remembers_it(panel, tmp_path):
 
 def test_continue_prepares_the_blot_then_the_photo_then_lines_up(sample):
     sample.guide.next.click()
-    assert sample.step.id == StepId.CROP and sample.bench.selection.subject is None
+    assert sample.step.id == StepId.STRAIGHTEN and sample.bench.selection.subject is None
     assert sample.progress.states(sample.step)[StepId.IMAGE] == StepState.DONE
     sample.guide.next.click()
-    assert sample.step.id == StepId.STRAIGHTEN
+    assert sample.step.id == StepId.CROP
     assert "Now the Ponceau stain photo" in sample.guide.next.text()
     sample.guide.next.click()  # the blot is ready: the photo, from the first step
     assert sample.step.id == StepId.IMAGE and sample.bench.selection.subject == 1
@@ -368,7 +368,7 @@ def test_state_and_progress_round_trip_through_a_workflow_payload(sample, qtbot)
     assert other.session.membrane == sample.session.membrane
     assert other.session.history.is_clean
     assert other.progress.done == {StepId.IMAGE}
-    assert other.step.id == StepId.CROP  # where the user left off
+    assert other.step.id == StepId.STRAIGHTEN  # where the user left off
 
 
 def test_a_workflow_whose_image_moved_is_refused(sample, qtbot, monkeypatch):
@@ -433,7 +433,7 @@ def test_a_single_image_assay_has_no_line_up_step(panel):
     panel.opener.open_sample(assays.WESTERN_HOUSEKEEPING.id)
     assert StepId.PLACE not in [s.id for s in panel.steps]
     assert not panel.bar.cards[0].buttons[StepId.PLACE].isVisibleTo(panel.bar)
-    panel.go_to(StepId.STRAIGHTEN)
+    panel.go_to(StepId.CROP)
     assert panel.guide.next.text().endswith("· Find lanes →")
     panel.continue_()
     assert panel.step.id == StepId.LANES

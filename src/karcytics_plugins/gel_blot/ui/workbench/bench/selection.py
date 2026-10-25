@@ -45,10 +45,10 @@ class Selection(QObject):
         self.lane: int | None = None
         self.band: Band | None = None
         self.target: str = ""
-        self.subject: int | None = None  # the image Check, Crop and Straighten show; None: the blot
+        self.subject: int | None = None  # the image Check, Straighten and Crop show; None: the blot
 
     def prepare(self, index: int | None) -> None:
-        """Check, crop and straighten image `index` (None: the blot) from now on."""
+        """Check, straighten and crop image `index` (None: the blot) from now on."""
         if index != self.subject:
             self.subject = index
             self.subject_changed.emit()

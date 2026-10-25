@@ -51,7 +51,7 @@ CONFIRM = {
 }
 
 
-#: Check image, Crop and Straighten when they show another image than the blot ({}: its name).
+#: Check image, Straighten and Crop when they show another image than the blot ({}: its name).
 PHOTO_TITLES = {
     StepId.IMAGE: "Check the {}",
     StepId.STRAIGHTEN: "Straighten the {}",
@@ -222,7 +222,7 @@ class GuidePanel(QWidget):
         subject: str = "",
     ) -> None:
         """Open `step` of `steps` (the assay's), in `assay`'s words; `subject` names the image
-        Check image, Crop or Straighten shows when it isn't the blot.
+        Check image, Straighten or Crop shows when it isn't the blot.
         """
         steps = steps if steps is not None else list(STEPS)
         at = steps.index(step) if step in steps else step.index

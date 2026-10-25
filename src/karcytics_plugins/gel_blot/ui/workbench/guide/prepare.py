@@ -1,6 +1,6 @@
 """Controls for the Prepare steps: check the image, straighten it, crop it, line up the others.
 
-Check image, Crop and Straighten work on one image at a time, the blot or
+Check image, Straighten and Crop work on one image at a time, the blot or
 a Ponceau photo (``Selection.subject``), so a photo is prepared exactly as
 the blot is: ``PreparedControls.image`` is the chosen image's commands.
 """

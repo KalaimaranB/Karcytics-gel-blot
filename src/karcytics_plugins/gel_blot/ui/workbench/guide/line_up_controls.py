@@ -2,7 +2,7 @@
 
 * Framed like the blot (taken on the imager without moving the membrane):
   it lined itself up; check the overlay, nudge if needed.
-* A photo, prepared as the blot was (Check image, Crop, Straighten):
+* A photo, prepared as the blot was (Check image, Straighten, Crop):
   cropped to the same part of the membrane, it lined itself up from the
   two crops, so this step only checks it: the two-colour overlay, a snap
   onto the lanes, a nudge. Not cropped yet, it says so and goes there.
@@ -116,7 +116,7 @@ class PlaceControls(StepControls):
         first.addWidget(
             button(
                 "Prepare the photo →",
-                "Check, crop and straighten the photo, as you did the blot",
+                "Check, straighten and crop the photo, as you did the blot",
                 lambda: self.prepare_requested.emit(self.line_up.index),
             )
         )
@@ -277,8 +277,8 @@ class PlaceControls(StepControls):
             self.check.setVisible(placed)
             name = line_up.image_name()
             self.uncropped_text.setText(
-                f"Prepare the {name} as you did the blot: check it, crop it to the same part of "
-                "the membrane as the blot's frame, then straighten it. The two frames line it up "
+                f"Prepare the {name} as you did the blot: check it, straighten it, then crop it "
+                "to the same part of the membrane as the blot's frame. The two frames line it up "
                 "by themselves."
             )
             self.colours.setCurrentIndex(0 if line_up.colours else 1)

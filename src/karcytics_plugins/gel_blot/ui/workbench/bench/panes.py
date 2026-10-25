@@ -54,7 +54,7 @@ class Pane(QWidget):
         """Mark where the shared pointer is (most panes have nothing to mark)."""
 
     def prepared(self) -> int:
-        """The image Check image, Crop and Straighten work on (the blot unless another is chosen)."""
+        """The image Check image, Straighten and Crop work on (the blot unless another is chosen)."""
         m, chosen = self.session.membrane, self.selection.subject
         return chosen if chosen is not None and 0 <= chosen < len(m.images) else m.active
 

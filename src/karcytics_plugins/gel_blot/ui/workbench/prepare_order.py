@@ -1,7 +1,7 @@
 """PrepareOrder: each image is prepared from start to finish, then the next one.
 
 A Ponceau photo is prepared exactly as the blot is. The blot goes through
-every Prepare step first (check it, crop it, straighten it); Continue on
+every Prepare step first (check it, straighten it, crop it); Continue on
 the last of them brings the photo back to the first, and only when every
 image is ready does it go on to Line up. This remembers which images are
 ready and which one the bench shows (``Selection.subject``).
@@ -15,7 +15,7 @@ from .bench.selection import Selection
 from .bench.subject_bar import to_prepare
 
 #: The steps that work on one image at a time, in order: the blot, or a photo prepared the same way.
-PREPARE_STEPS = (StepId.IMAGE, StepId.CROP, StepId.STRAIGHTEN)
+PREPARE_STEPS = (StepId.IMAGE, StepId.STRAIGHTEN, StepId.CROP)
 
 
 def last_prepare(steps: list[Step]) -> StepId:
