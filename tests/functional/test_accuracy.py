@@ -125,3 +125,22 @@ def test_the_measured_area_is_the_band_true_signal(tmp_path):
     area = _area(session, blot, (2, "A"))["area"] * blot.full_scale
     assert area == pytest.approx(blot.true_area[(2, "A")], rel=0.05)
     assert np.isfinite(area)
+
+
+def test_sample_lanes_share_their_band_rows():
+    """The same protein runs across the lanes: every sample lane is measured over the same rows."""
+    import tempfile
+    from pathlib import Path
+
+    from karcytics_plugins.gel_blot.analysis.model.plan import LaneKind, LoadingPlan
+    from karcytics_plugins.gel_blot.analysis.session import BlotSession
+    from karcytics_plugins.gel_blot.analysis.synthetic import sample_plan_rows, write_sample
+
+    session = BlotSession()
+    session.open_image(
+        write_sample(Path(tempfile.mkdtemp())), LoadingPlan.from_rows(sample_plan_rows())
+    )
+    m = session.membrane
+    samples = [i for i in range(len(m.lanes)) if i not in m.lane_plan().indices(LaneKind.LADDER)]
+    windows = [{(b.top, b.bottom) for b in m.lane_bands(i)} for i in samples]
+    assert len(samples) >= 2 and windows[0] and all(w == windows[0] for w in windows)

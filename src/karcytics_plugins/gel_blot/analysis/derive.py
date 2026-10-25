@@ -19,9 +19,11 @@ from .model.geometry import Rect
 from .model.image import BlotImage, ImageEntry, ImageRole, Measured, measure, without_exclusions
 from .model.membrane import Membrane
 from .model.placement import PlaceMethod, warp_onto
+from .model.plan import LaneKind
 from .pipeline import Stage
 from .quantify import LaneTotals, LaneTrace, trace_lanes, whole_lanes
 from .stages import BACKGROUNDS, BAND_FINDERS, INTEGRATORS, LANE_FINDERS, NORMALIZERS, Registry
+from .stages.bands import band_rows, split_at_valleys
 
 #: Every method family, in pipeline order.
 REGISTRIES: dict[str, Registry[Any]] = {
@@ -167,14 +169,42 @@ class Derivations:
         return replace(m, lanes=found.uniform())  # compared lane by lane: one width for all
 
     def with_bands_found(self, m: Membrane) -> Membrane:
-        """`m` with automatic bands found again; the user's own bands are kept."""
+        """`m` with automatic bands found again; the user's own bands are kept.
+
+        The same protein runs across the lanes, so the sample lanes' bands
+        are found as rows across them (``band_rows``): every sample lane has
+        a band in each row, integrated over the same rows, at its own peak
+        in that window. A ladder's marks are its own, found lane by lane, as
+        is every lane when there is only one sample lane.
+        """
         kept = tuple(b for b in m.bands if b.manual and b.lane < len(m.lanes))
         finder, params = method_of(m, "bands")
+        traces = self.traces(m)
+        ladders = set(m.lane_plan().indices(LaneKind.LADDER))
+        samples = [i for i in range(len(traces)) if i not in ladders]
+        alone = [i for i in range(len(traces)) if i in ladders or len(samples) < 2]
         found = [
-            Band(lane, trace.top + peak.position, trace.top + peak.top, trace.top + peak.bottom)
-            for lane, trace in enumerate(self.traces(m))
-            for peak in finder.find(trace.corrected, trace.strip, params)
-        ]
+            Band(lane, traces[lane].top + p.position, traces[lane].top + p.top,
+                 traces[lane].top + p.bottom)
+            for lane in alone
+            for p in split_at_valleys(
+                traces[lane].corrected,
+                finder.find(traces[lane].corrected, traces[lane].strip, params),
+            )
+        ]  # fmt: skip
+        if len(samples) >= 2:  # noqa: PLR2004 - a row needs two lanes
+            rows = band_rows(
+                [traces[i].corrected for i in samples], [traces[i].strip for i in samples],
+                finder, params,
+            )  # fmt: skip
+            for lane in samples:
+                trace = traces[lane]
+                for row in rows:
+                    window = trace.corrected[row.top : row.bottom]
+                    peak = row.top + int(np.argmax(window)) if window.size else row.position
+                    found.append(
+                        Band(lane, trace.top + peak, trace.top + row.top, trace.top + row.bottom)
+                    )
         return replace(m, bands=(*kept, *found))
 
     def after_change(self, m: Membrane, stage: Stage) -> Membrane:

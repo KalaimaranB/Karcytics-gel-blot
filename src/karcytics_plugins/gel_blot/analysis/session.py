@@ -144,7 +144,14 @@ class BlotSession:
     # ── Whole-membrane commands ──────────────────────────────────────────
 
     def set_plan(self, plan: LoadingPlan, label: str = "Edit loading plan") -> bool:
-        return self.commit(label, replace(self._membrane, plan=plan))
+        """Use `plan`; a lane that became (or stopped being) a ladder has its bands found again,
+        since sample lanes share band rows and a ladder's marks are its own.
+        """
+        before = self._membrane
+        m = replace(before, plan=plan)
+        if m.lane_plan().indices(LaneKind.LADDER) != before.lane_plan().indices(LaneKind.LADDER):
+            m = self._derive.with_bands_found(m)
+        return self.commit(label, m)
 
     def set_assay(self, assay: Assay) -> bool:
         """Measure the membrane as `assay`, normalised its way."""

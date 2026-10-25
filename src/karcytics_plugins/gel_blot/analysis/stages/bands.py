@@ -151,6 +151,44 @@ class PeakBands:
 BAND_FINDERS.register(PeakBands())
 
 
+def band_rows(
+    corrected: list[NDArray[np.float64]],
+    strips: list[NDArray[np.float64]],
+    finder: BandFinder,
+    params: dict[str, Any],
+) -> list[Peak]:
+    """Band rows shared by several lanes: the rows where the same protein runs across them.
+
+    The lanes' corrected profiles (same rows, top to bottom) are averaged
+    and the bands found on that, so a band in any lane makes a row and every
+    lane is measured over the same rows; a strip of each row's strongest
+    lane checks the peak runs across a lane. Each Peak's ``position`` is the
+    row's peak in the average.
+    """
+    n = min(len(c) for c in corrected)
+    mean = np.mean([c[:n] for c in corrected], axis=0)
+    width = min(s.shape[1] for s in strips)
+    strongest = np.max(np.stack([s[:n, :width] for s in strips]), axis=0)
+    return split_at_valleys(mean, finder.find(mean, strongest, params))
+
+
+def split_at_valleys(corrected: NDArray[np.float64], peaks: list[Peak]) -> list[Peak]:
+    """`peaks` with overlapping windows cut at the lowest row between neighbours, so no row is
+    counted in two bands.
+    """
+    peaks = sorted(peaks, key=lambda p: p.position)
+    out = list(peaks)
+    for i in range(len(out) - 1):
+        upper, lower = out[i], out[i + 1]
+        if upper.bottom <= lower.top or lower.position <= upper.position:
+            continue
+        between = corrected[upper.position : lower.position + 1]
+        cut = upper.position + int(np.argmin(between)) if between.size else lower.top
+        out[i] = Peak(upper.position, upper.top, max(cut, upper.position + 1))
+        out[i + 1] = Peak(lower.position, max(cut, upper.position + 1), lower.bottom)
+    return out
+
+
 def snap_peak(corrected: NDArray[np.float64], row: int, search: int = 18) -> int:
     """The highest row of `corrected` within `search` rows of `row` (a click snapped to its band)."""
     lo, hi = max(0, row - search), min(len(corrected), row + search + 1)

@@ -92,3 +92,13 @@ def test_default_bands_match_the_legacy_analyze_lane():
         assert [p.position for p in peaks] == [b.position for b in legacy]
         areas = [INTEGRATORS.default.integrate(corrected, p.top, p.bottom, {}) for p in peaks]
         np.testing.assert_allclose(areas, [b.integrated_intensity for b in legacy], rtol=1e-9)
+
+
+def test_overlapping_band_windows_are_cut_at_the_valley():
+    from karcytics_plugins.gel_blot.analysis.stages.bands import Peak, split_at_valleys
+
+    rows = np.arange(100.0)
+    profile = np.exp(-((rows - 40) ** 2) / 20) + np.exp(-((rows - 52) ** 2) / 20)
+    upper, lower = split_at_valleys(profile, [Peak(52, 40, 66), Peak(40, 28, 54)])
+    assert upper.bottom == lower.top == 46  # the dip between the two peaks
+    assert (upper.top, lower.bottom) == (28, 66)
