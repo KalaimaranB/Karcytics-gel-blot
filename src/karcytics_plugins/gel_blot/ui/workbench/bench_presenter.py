@@ -16,6 +16,7 @@ from ...analysis.groups import group_summary
 from ...analysis.model.bands import Band, Target, TargetRole
 from ...analysis.model.geometry import Rect
 from ...analysis.model.image import ImageRole
+from ...analysis.model.plan import LaneKind
 from ...analysis.pipeline import Stage
 from ...analysis.session import BlotSession
 from ...analysis.steps import BY_ID, Step, StepId
@@ -212,7 +213,9 @@ class BenchPresenter(QObject):
         session, bench = self._session, self._bench
         m, selection = session.membrane, bench.selection
         bench.canvas.show_lanes(m.lanes, selection.lane)
-        bench.canvas.show_bands(m.bands, m.lanes, selection.band)
+        bench.canvas.show_bands(
+            m.bands, m.lanes, selection.band, frozenset(m.plan.indices(LaneKind.LADDER))
+        )
         bench.header.set_plan(m.plan, m.lanes)
         table = session.band_table()
         rows = table.rows

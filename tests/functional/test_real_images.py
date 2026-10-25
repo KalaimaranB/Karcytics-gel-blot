@@ -89,3 +89,28 @@ def test_a_frame_cut_close_to_the_lanes_still_finds_three_lanes(real_image):
     session.images.crop(Rect(103, 121, 358, 526))
     lanes = session.membrane.lanes.lanes
     assert [lane.centre for lane in lanes] == pytest.approx((185, 298, 403), abs=20)
+
+
+def test_the_sample_lanes_share_rows_that_do_not_touch(real_image):
+    """On the user's frame, lanes 1 and 2 are measured over the same rows, and a shoulder below a
+    band (under the 250 and 382 bands) joins it rather than stacking a second box against it.
+    """
+    from karcytics_plugins.gel_blot.analysis.model.geometry import Rect
+    from karcytics_plugins.gel_blot.analysis.model.plan import LoadingPlan
+    from karcytics_plugins.gel_blot.analysis.session import BlotSession
+
+    session = BlotSession()
+    session.open_image(
+        real_image(CHEMI),
+        plan=LoadingPlan.from_rows([["Name", "Kind"], ["1", "Sample"], ["2", "Sample"],
+                                    ["L", "Ladder"]]),
+    )  # fmt: skip
+    session.images.auto_orient()
+    session.images.crop(Rect(103, 121, 358, 526))
+    m = session.membrane
+    rows = [[(b.top, b.bottom) for b in m.lane_bands(lane)] for lane in (0, 1)]
+    assert rows[0] == rows[1]
+    assert all(above[1] < below[0] for above, below in zip(rows[0], rows[0][1:], strict=False))
+    assert [b.position for b in m.lane_bands(0)] == pytest.approx(
+        (154, 249, 324, 382, 467, 519, 597), abs=6
+    )

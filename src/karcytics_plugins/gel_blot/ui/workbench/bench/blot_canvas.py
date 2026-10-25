@@ -272,8 +272,15 @@ class BlotCanvas(ImageView):
             self.add_to_layer("lanes", label)
 
     def show_bands(
-        self, bands: tuple[Band, ...], lanes: LaneGeometry, selected: Band | None
+        self,
+        bands: tuple[Band, ...],
+        lanes: LaneGeometry,
+        selected: Band | None,
+        ladders: frozenset[int] = frozenset(),
     ) -> None:
+        """Each band's integration window as a box; a ladder's marks as a line at each peak (they
+        give sizes, not amounts, so they sit at their own heights, not in the protein rows).
+        """
         self.clear_layer("bands")
         self.layer("bands", z=5)
         for band in bands:
@@ -281,10 +288,18 @@ class BlotCanvas(ImageView):
                 continue
             lane = lanes.lanes[band.lane]
             color = Colors.ACCENT_WARNING if band.manual else Colors.ACCENT_SUCCESS
+            pen = _pen(color, 2.5 if band == selected else 1.2)
+            if band.lane in ladders:
+                mark = QGraphicsLineItem(
+                    lane.left + 2, band.position + 0.5, lane.right - 2, band.position + 0.5
+                )
+                mark.setPen(pen)
+                self.add_to_layer("bands", mark)
+                continue
             box = QGraphicsRectItem(
                 QRectF(lane.left + 2, band.top, lane.width - 4, band.bottom - band.top)
             )
-            box.setPen(_pen(color, 2.5 if band == selected else 1.2))
+            box.setPen(pen)
             self.add_to_layer("bands", box)
 
     def show_regions(self, crop: Rect | None, exclusions: tuple[Rect, ...]) -> None:

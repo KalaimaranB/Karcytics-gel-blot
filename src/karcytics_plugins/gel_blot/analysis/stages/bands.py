@@ -172,12 +172,29 @@ def band_rows(
     return split_at_valleys(mean, finder.find(mean, strongest, params))
 
 
+# A dip between two peaks that stays above this share of the smaller one is a shoulder of one
+# band, not two bands (Rayleigh's two-peak criterion puts the resolved dip at about 74%).
+_RESOLVED_DIP = 0.7
+
+
 def split_at_valleys(corrected: NDArray[np.float64], peaks: list[Peak]) -> list[Peak]:
-    """`peaks` with overlapping windows cut at the lowest row between neighbours, so no row is
-    counted in two bands.
+    """`peaks` with no row counted in two bands.
+
+    Neighbours whose dip is shallow (a shoulder) become one band over both
+    windows, at the higher peak; the rest are cut at the lowest row between
+    them.
     """
-    peaks = sorted(peaks, key=lambda p: p.position)
-    out = list(peaks)
+    merged: list[Peak] = []
+    for peak in sorted(peaks, key=lambda p: p.position):
+        if merged and _shoulder(corrected, merged[-1], peak):
+            upper = merged[-1]
+            higher = max(upper, peak, key=lambda p: corrected[p.position])
+            merged[-1] = Peak(
+                higher.position, min(upper.top, peak.top), max(upper.bottom, peak.bottom)
+            )
+        else:
+            merged.append(peak)
+    out = list(merged)
     for i in range(len(out) - 1):
         upper, lower = out[i], out[i + 1]
         if upper.bottom <= lower.top or lower.position <= upper.position:
@@ -187,6 +204,17 @@ def split_at_valleys(corrected: NDArray[np.float64], peaks: list[Peak]) -> list[
         out[i] = Peak(upper.position, upper.top, max(cut, upper.position + 1))
         out[i + 1] = Peak(lower.position, max(cut, upper.position + 1), lower.bottom)
     return out
+
+
+def _shoulder(corrected: NDArray[np.float64], upper: Peak, lower: Peak) -> bool:
+    """Whether `lower` is only a shoulder of `upper`: their windows touch and the dip between
+    them stays above `_RESOLVED_DIP` of the smaller peak.
+    """
+    if upper.bottom < lower.top or lower.position <= upper.position:
+        return False
+    dip = float(np.min(corrected[upper.position : lower.position + 1]))
+    smaller = min(float(corrected[upper.position]), float(corrected[lower.position]))
+    return smaller > 0 and dip > _RESOLVED_DIP * smaller
 
 
 def snap_peak(corrected: NDArray[np.float64], row: int, search: int = 18) -> int:

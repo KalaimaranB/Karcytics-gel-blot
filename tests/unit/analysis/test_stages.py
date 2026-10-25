@@ -102,3 +102,15 @@ def test_overlapping_band_windows_are_cut_at_the_valley():
     upper, lower = split_at_valleys(profile, [Peak(52, 40, 66), Peak(40, 28, 54)])
     assert upper.bottom == lower.top == 46  # the dip between the two peaks
     assert (upper.top, lower.bottom) == (28, 66)
+
+
+def test_a_shoulder_joins_the_band_above_it():
+    """A second peak whose dip stays near its height is the same band's tail (as on the user's
+    blot below the 382 row), so it is one band over both windows at the higher peak.
+    """
+    from karcytics_plugins.gel_blot.analysis.stages.bands import Peak, split_at_valleys
+
+    rows = np.arange(100.0)
+    profile = np.exp(-((rows - 40) ** 2) / 60) + 0.4 * np.exp(-((rows - 54) ** 2) / 20)
+    (band,) = split_at_valleys(profile, [Peak(54, 46, 62), Peak(40, 28, 52)])
+    assert band == Peak(40, 28, 62)
