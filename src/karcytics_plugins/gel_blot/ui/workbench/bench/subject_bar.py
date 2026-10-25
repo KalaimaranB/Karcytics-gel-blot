@@ -1,4 +1,4 @@
-"""SubjectBar: which image Check image, Straighten and Crop work on, above the image.
+"""SubjectBar: which image Check image, Crop and Straighten work on, above the image.
 
 A Ponceau photo is prepared exactly as the blot is, one image at a time;
 this row of buttons ("Blot · MICB.png", "Ponceau stain photo · …") says
@@ -58,7 +58,7 @@ class SubjectBar(QWidget):
             entry = m.images[index]
             kind = assay.slots[0].name if index == m.active else assay.image_name(entry.role)
             button = BioToggleButton(f"{kind} · {entry.title}")
-            button.setToolTip(f"Show the {kind.lower()} here, to check, straighten and crop it")
+            button.setToolTip(f"Show the {kind.lower()} here, to check, crop and straighten it")
             button.setChecked(index == chosen)
             button.clicked.connect(
                 lambda _on=False, i=index: self.selection.prepare(None if i == m.active else i)

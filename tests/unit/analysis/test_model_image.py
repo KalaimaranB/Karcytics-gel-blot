@@ -94,3 +94,17 @@ def test_an_excluded_speck_is_filled_in_from_its_sides():
     assert np.allclose(filled.signal, clean, atol=1e-9)
     assert not filled.saturated.any()
     assert signal[4, 9] == 1.0  # the original is left as it was
+
+
+def test_a_crop_follows_its_image_when_it_is_turned():
+    from karcytics_plugins.gel_blot.analysis.model.geometry import Rect
+    from karcytics_plugins.gel_blot.analysis.model.image import Orientation, follow_crop
+
+    raw = np.zeros((60, 90))
+    raw[20:30, 40:50] = 1.0  # a membrane, cropped exactly
+    before = Orientation()
+    for after in (Orientation(1), Orientation(0, True), Orientation(0, False, False, 6.0)):
+        crop = follow_crop(Rect(40, 20, 10, 10), before, after, raw.shape)
+        turned = after.apply(raw)
+        inside = turned[crop.y : crop.bottom, crop.x : crop.right]
+        assert inside.sum() >= 0.85 * turned.sum()  # the crop still frames it

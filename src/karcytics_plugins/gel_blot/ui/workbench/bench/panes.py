@@ -55,7 +55,7 @@ class Pane(QWidget):
         """Mark where the shared pointer is (most panes have nothing to mark)."""
 
     def prepared(self) -> int:
-        """The image Check image, Straighten and Crop work on (the blot unless another is chosen)."""
+        """The image Check image, Crop and Straighten work on (the blot unless another is chosen)."""
         m, chosen = self.session.membrane, self.selection.subject
         return chosen if chosen is not None and 0 <= chosen < len(m.images) else m.active
 
@@ -383,9 +383,16 @@ class SamplesPane(Pane):
         self.body.addWidget(self.table, 1)
         self._columns: list[str] = []
         self._filling = False
+        self._shown: object = None
 
     def refresh(self) -> None:
+        """Fill the table, only when the plan changed: rebuilding it on every click (a lane
+        selected) would throw away the cell being edited.
+        """
         plan = self.session.membrane.lane_plan()
+        if plan == self._shown:
+            return
+        self._shown = plan
         self._columns = ["Name", "Kind", *plan.factor_names, "Replicate"]
         self._filling = True
         try:

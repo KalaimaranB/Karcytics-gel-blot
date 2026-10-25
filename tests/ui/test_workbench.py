@@ -94,14 +94,19 @@ def test_opening_an_image_remembers_it(panel, tmp_path):
     assert str(path) in (PluginConfig("gel_blot").get("recent_images") or [])
 
 
-def test_continue_confirms_the_step_and_moves_on(sample):
+def test_continue_prepares_the_blot_then_the_photo_then_lines_up(sample):
+    sample.guide.next.click()
+    assert sample.step.id == StepId.CROP and sample.bench.selection.subject is None
+    assert sample.progress.states(sample.step)[StepId.IMAGE] == StepState.DONE
+    sample.guide.next.click()
+    assert sample.step.id == StepId.STRAIGHTEN
     assert "Now the Ponceau stain photo" in sample.guide.next.text()
-    sample.guide.next.click()  # the blot is checked: now the Ponceau photo, in the same step
+    sample.guide.next.click()  # the blot is ready: the photo, from the first step
     assert sample.step.id == StepId.IMAGE and sample.bench.selection.subject == 1
     assert sample.guide.title.text() == "Check the Ponceau stain photo"
-    sample.guide.next.click()
-    assert sample.step.id == StepId.STRAIGHTEN and sample.bench.selection.subject is None
-    assert sample.progress.states(sample.step)[StepId.IMAGE] == StepState.DONE
+    for _ in range(3):
+        sample.guide.next.click()
+    assert sample.step.id == StepId.PLACE
 
 
 def test_a_stage_card_opens_its_first_unfinished_step(sample):
@@ -164,6 +169,19 @@ def test_editing_a_sample_in_the_table_changes_the_plan(sample):
     table = sample.bench.samples.table
     table.item(1, 0).setText("Vehicle 1")
     assert sample.session.membrane.plan.lane_name(1) == "Vehicle 1"
+
+
+def test_a_sample_cell_opens_for_typing_after_a_click(sample, qtbot):
+    """Clicking a cell selects its lane; that must not rebuild the table under the editor."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QAbstractItemView
+
+    sample.go_to(StepId.SAMPLES)
+    table = sample.bench.samples.table
+    spot = table.visualItemRect(table.item(0, 0)).center()
+    qtbot.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=spot)
+    qtbot.mouseDClick(table.viewport(), Qt.MouseButton.LeftButton, pos=spot)
+    assert table.state() == QAbstractItemView.State.EditingState
 
 
 def test_editing_the_plan_header_changes_the_plan(sample):
@@ -232,6 +250,7 @@ def test_line_up_sends_an_uncropped_photo_to_be_prepared(sample):
     sample.go_to(StepId.PLACE)
     sample.controls[StepId.PLACE].prepare_requested.emit(1)
     assert sample.step.id == StepId.IMAGE and sample.presenter.prepared == 1
+    assert sample.guide.title.text() == "Check the Ponceau stain photo"
 
 
 def test_clicking_pairs_on_the_blot_and_the_photo_lines_the_photo_up(sample):
@@ -342,7 +361,6 @@ def test_exporting_writes_the_chosen_files(named, tmp_path):
 def test_state_and_progress_round_trip_through_a_workflow_payload(sample, qtbot):
     sample.session.bands.name_target(Target("p-AKT", *_window(60)))
     sample.continue_()
-    sample.continue_()  # the blot, then the photo
     payload = sample.export_state()
     other = WorkbenchPanel()
     qtbot.addWidget(other)
@@ -350,7 +368,7 @@ def test_state_and_progress_round_trip_through_a_workflow_payload(sample, qtbot)
     assert other.session.membrane == sample.session.membrane
     assert other.session.history.is_clean
     assert other.progress.done == {StepId.IMAGE}
-    assert other.step.id == StepId.STRAIGHTEN  # where the user left off
+    assert other.step.id == StepId.CROP  # where the user left off
 
 
 def test_a_workflow_whose_image_moved_is_refused(sample, qtbot, monkeypatch):
@@ -415,8 +433,8 @@ def test_a_single_image_assay_has_no_line_up_step(panel):
     panel.opener.open_sample(assays.WESTERN_HOUSEKEEPING.id)
     assert StepId.PLACE not in [s.id for s in panel.steps]
     assert not panel.bar.cards[0].buttons[StepId.PLACE].isVisibleTo(panel.bar)
-    panel.go_to(StepId.CROP)
-    assert panel.guide.next.text().startswith("Cropped · Find lanes")
+    panel.go_to(StepId.STRAIGHTEN)
+    assert panel.guide.next.text().endswith("· Find lanes →")
     panel.continue_()
     assert panel.step.id == StepId.LANES
     assert f"OF {len(STEPS) - 1}" in panel.guide.kicker.text()

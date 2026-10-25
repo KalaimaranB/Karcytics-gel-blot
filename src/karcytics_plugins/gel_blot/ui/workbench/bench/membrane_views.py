@@ -58,7 +58,7 @@ def placement_words(entry: ImageEntry) -> str:
 class ImageRow(Card):
     """One image: thumbnail, what it is in this assay, its file, and a line about it.
 
-    Show (or the thumbnail) makes it the image Check image, Straighten and Crop work on.
+    Show (or the thumbnail) makes it the image Check image, Crop and Straighten work on.
     """
 
     def __init__(
@@ -112,7 +112,7 @@ class ImageRow(Card):
         if show is not None:
             look = button(
                 "Shown" if current else "Show",
-                "Check, straighten and crop this image",
+                "Check, crop and straighten this image",
                 lambda: show(index),
             )
             look.setEnabled(not current)

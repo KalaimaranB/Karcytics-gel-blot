@@ -60,7 +60,7 @@ from .guide.results import CompareControls, ExportControls, FigureControls, Norm
 from .journey import StepBar, thumbnail
 from .line_up import LineUp
 from .opening import Opener
-from .prepare_order import PREPARE_STEPS, PrepareOrder
+from .prepare_order import PREPARE_STEPS, PrepareOrder, last_prepare
 from .progress import Progress, plural
 from .start_page import StartPage
 from .views.compare import CompareView
@@ -213,9 +213,9 @@ class WorkbenchPanel(PluginBase):
         self.bar.assay_requested.connect(self.set_assay)
         self.bench.image_list.show_requested.connect(self.order.show)
         self.bench.selection.subject_changed.connect(self._refresh_chrome)
-        # From Line up: check, straighten and crop that image, from its first open step.
+        # From Line up: prepare that image, from the first Prepare step.
         self.place_controls.prepare_requested.connect(
-            lambda i: self.go_to(self.order.first_open(i)) if i >= 0 else None
+            lambda i: self.go_to(self.order.start(i)) if i >= 0 else None
         )
         self.bench.canvas.files_dropped.connect(lambda paths: self.opener.open_image(paths[0]))
         self.bench.canvas.load_requested.connect(self.opener.choose_image)
@@ -277,27 +277,25 @@ class WorkbenchPanel(PluginBase):
     def continue_(self) -> None:
         """Confirm the open step and go on; on Export, write the chosen exports.
 
-        Check image, Straighten and Crop are done for each image to prepare
-        in turn, the blot first: Continue moves to the next image still to
-        confirm in this step, and only then to the next step.
+        Each image is prepared from start to finish, the blot first: Continue
+        on the last Prepare step brings the next image back to the first one,
+        and goes on to Line up only once every image is ready.
         """
-        if self.step.id in PREPARE_STEPS and self.order.confirm(self.step.id):
-            return
         self.progress.done.add(self.step.id)
+        if self.step.id == last_prepare(self.steps) and self.order.finish():
+            self.go_to(PREPARE_STEPS[0])
+            return
         if self.step.id == StepId.EXPORT:
             self._export()
             self._refresh_chrome()
             return
         steps = self.steps
         at = steps.index(self.step) if self.step in steps else 0
-        following = steps[min(len(steps) - 1, at + 1)]
-        if following.id in PREPARE_STEPS:
-            self.order.enter(following.id)
-        self.go_to(following.id)
+        self.go_to(steps[min(len(steps) - 1, at + 1)].id)
 
     def _next_text(self) -> str:
         if self.step.id in PREPARE_STEPS:
-            return self.order.next_words(self.step.id)
+            return self.order.next_words(self.step.id, last_prepare(self.steps))
         if self.step.id != StepId.EXPORT:
             return ""
         return f"Export {plural(len(self.choices.export.ready), 'item')}"

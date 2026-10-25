@@ -1,7 +1,7 @@
 """LineUp: which other image is being lined up, and how.
 
 A photo framed unlike the blot (``CROPS``) is prepared as the blot is, in
-Check image, Straighten and Crop; cropped to the same part of the
+Check image, Crop and Straighten; cropped to the same part of the
 membrane, it lines itself up from the two crops and snaps onto the lanes.
 Line up is then only a check: the two-colour overlay, a snap, a nudge.
 

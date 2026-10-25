@@ -116,8 +116,9 @@ class BenchPresenter(QObject):
         self._show_selection()
 
     def _fit_to_crop(self) -> None:
-        """Once the membrane is cropped, later steps look at the crop, not the whole image."""
-        entry = self._session.membrane.image
+        """Once the image is cropped, later steps look at the crop, not the whole image."""
+        m, index = self._session.membrane, self.prepared
+        entry = m.images[index] if 0 <= index < len(m.images) else None
         later = self._step.index > BY_ID[StepId.CROP].index
         self._bench.canvas.set_focus(entry.crop if entry is not None and later else None)
 

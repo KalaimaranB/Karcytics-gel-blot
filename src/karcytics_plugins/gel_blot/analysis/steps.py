@@ -65,12 +65,13 @@ STEPS: tuple[Step, ...] = (
     Step(StepId.IMAGE, 0, "Check image", "Check the image",
          "Make sure this is the file to measure: the raw export, with no bands burnt out.",
          Stage.IMAGES, "Scroll to zoom · the histogram shows whether anything is burnt out"),
+    Step(StepId.CROP, 0, "Crop", "Crop to the membrane",
+         "Drag a frame around the membrane. Only what's inside is searched for lanes, and the "
+         "frame turns with the image when you straighten it.",
+         Stage.IMAGES, "Drag on the image to draw the frame · Shift + drag over dust to exclude it"),
     Step(StepId.STRAIGHTEN, 0, "Straighten", "Straighten the blot",
          "Turn the image until the bands run along the dashed guides, with the wells at the top.",
          Stage.IMAGES, "Drag the slider, type an angle, or use ↑ ↓ in the box"),
-    Step(StepId.CROP, 0, "Crop", "Crop to the membrane",
-         "Drag a frame around the membrane. Only what's inside is searched for lanes.",
-         Stage.IMAGES, "Drag on the image to draw the frame · Shift + drag over dust to exclude it"),
     Step(StepId.PLACE, 0, "Line up", "Line up the other images",
          "A stain or ladder photo is used only once it sits exactly on the blot. Same-framed images "
          "line up by themselves; a photo lines up from its crop: check the overlay.",
@@ -401,7 +402,7 @@ _CHECKLISTS: dict[StepId, Callable[[BlotSession], list[Item]]] = {
 def checklist(session: BlotSession, step: StepId, image: int | None = None) -> list[Item]:
     """What is right and what still needs the user at `step`.
 
-    `image` is the other image Check image, Straighten or Crop shows, when
+    `image` is the other image Check image, Crop or Straighten shows, when
     it isn't the blot (a Ponceau photo is prepared the same way).
     """
     m = session.membrane

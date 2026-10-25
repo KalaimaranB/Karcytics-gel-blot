@@ -15,7 +15,14 @@ from .derive import Derivations
 from .model.bands import Band, Target
 from .model.exposure import exposure_seconds
 from .model.geometry import LaneGeometry, Rect
-from .model.image import DisplayRange, ImageEntry, ImageRole, Orientation, auto_orientation
+from .model.image import (
+    DisplayRange,
+    ImageEntry,
+    ImageRole,
+    Orientation,
+    auto_orientation,
+    follow_crop,
+)
 from .model.membrane import Membrane
 from .model.placement import (
     Box,
@@ -86,8 +93,24 @@ class ImageCommands:
         return self._editor.commit(label, m)
 
     def _orient(self, label: str, orientation: Orientation) -> bool:
+        """Turn the image; its crop and exclusions turn with it, so they frame the same membrane."""
         entry = self._entry()
-        return entry is not None and self._edit(label, replace(entry, orientation=orientation))
+        if entry is None:
+            return False
+        image = self._editor.derive.image_at(self._editor.membrane, self.index)
+        before = entry.orientation
+        if image is not None and before != orientation:
+            shape = image.shape
+
+            def moved(rect: Rect) -> Rect:
+                return follow_crop(rect, before, orientation, shape)
+
+            entry = replace(
+                entry,
+                crop=moved(entry.crop) if entry.crop else None,
+                exclusions=tuple(moved(r) for r in entry.exclusions),
+            )
+        return self._edit(label, replace(entry, orientation=orientation))
 
     def _orientation(self) -> Orientation:
         entry = self._entry()

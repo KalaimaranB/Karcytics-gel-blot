@@ -95,6 +95,76 @@ class Orientation:
         )
 
 
+def _turned_shape(o: Orientation, shape: tuple[int, int]) -> tuple[int, int]:
+    """(height, width) after `o`'s quarter turns and mirrors (before its fine angle)."""
+    h, w = shape
+    return (w, h) if o.quarter_turns % 2 else (h, w)
+
+
+def _rotated_shape(angle: float, shape: tuple[int, int]) -> tuple[int, int]:
+    """(height, width) of an image of `shape` rotated by `angle` with ``resize=True`` (skimage)."""
+    if abs(angle) < 0.01:
+        return shape
+    h, w = shape
+    c, s = abs(np.cos(np.radians(angle))), abs(np.sin(np.radians(angle)))
+    return int(np.around(c * (h - 1) + s * (w - 1) + 1)), int(
+        np.around(c * (w - 1) + s * (h - 1) + 1)
+    )
+
+
+def to_oriented(o: Orientation, shape: tuple[int, int], x: float, y: float) -> tuple[float, float]:
+    """Where raw pixel (`x`, `y`) of an image of `shape` (h, w) lands after ``o.apply``."""
+    h, w = shape
+    for _ in range(o.quarter_turns % 4):  # np.rot90: anticlockwise
+        x, y, h, w = y, w - 1 - x, w, h
+    if o.flip_horizontal:
+        x = w - 1 - x
+    if o.flip_vertical:
+        y = h - 1 - y
+    if abs(o.angle) >= 0.01:
+        rh, rw = _rotated_shape(o.angle, (h, w))
+        a = np.radians(o.angle)
+        dx, dy = x - (w - 1) / 2, y - (h - 1) / 2
+        x = np.cos(a) * dx + np.sin(a) * dy + (rw - 1) / 2
+        y = -np.sin(a) * dx + np.cos(a) * dy + (rh - 1) / 2
+    return float(x), float(y)
+
+
+def from_oriented(
+    o: Orientation, shape: tuple[int, int], x: float, y: float
+) -> tuple[float, float]:
+    """The raw pixel of an image of `shape` (h, w) that ``o.apply`` puts at (`x`, `y`)."""
+    h, w = _turned_shape(o, shape)
+    if abs(o.angle) >= 0.01:
+        rh, rw = _rotated_shape(o.angle, (h, w))
+        a = np.radians(o.angle)
+        dx, dy = x - (rw - 1) / 2, y - (rh - 1) / 2
+        x = np.cos(a) * dx - np.sin(a) * dy + (w - 1) / 2
+        y = np.sin(a) * dx + np.cos(a) * dy + (h - 1) / 2
+    if o.flip_vertical:
+        y = h - 1 - y
+    if o.flip_horizontal:
+        x = w - 1 - x
+    for _ in range(o.quarter_turns % 4):  # undo one anticlockwise quarter turn
+        x, y, h, w = h - 1 - y, x, w, h
+    return float(x), float(y)
+
+
+def follow_crop(
+    crop: Rect, before: Orientation, after: Orientation, shape: tuple[int, int]
+) -> Rect:
+    """`crop` (drawn on the image turned `before`) moved to frame the same membrane once it is
+    turned `after`: its centre follows the turn and it keeps its size (width and height swap
+    with an odd quarter turn). `shape` is the raw image's (h, w).
+    """
+    cx, cy = crop.x + crop.width / 2, crop.y + crop.height / 2
+    nx, ny = to_oriented(after, shape, *from_oriented(before, shape, cx, cy))
+    w, h = crop.width, crop.height
+    if (after.quarter_turns - before.quarter_turns) % 2:
+        w, h = h, w
+    return Rect(int(round(nx - w / 2)), int(round(ny - h / 2)), w, h)
+
+
 @dataclass(frozen=True)
 class DisplayRange:
     """The signal values shown as black and white. Display only: never measured."""
