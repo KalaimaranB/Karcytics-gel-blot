@@ -169,5 +169,5 @@ def test_a_newer_format_is_refused():
 def test_methods_paragraph_names_every_step(session):
     steps = session.methods_steps()
     assert len(steps) == 5
-    assert any("otsu1979" in s.citations for s in steps)
+    assert "column profile" in steps[0].description
     assert not math.isnan(len(steps))

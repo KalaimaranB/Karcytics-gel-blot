@@ -31,7 +31,7 @@ def test_every_method_declares_what_the_ui_and_report_need(registry):
 
 
 def test_unknown_ids_fall_back_to_the_default():
-    assert LANE_FINDERS.get("gone").id == LANE_FINDERS.default.id == "projection"
+    assert LANE_FINDERS.get("gone").id == LANE_FINDERS.default.id == "profile"
 
 
 def test_registering_an_id_twice_is_an_error():

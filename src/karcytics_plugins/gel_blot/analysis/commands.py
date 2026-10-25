@@ -145,9 +145,10 @@ class MembraneImages:
             entry = self._shifted(added, index) or entry
             added = added.with_entry(index, entry)
         elif image is not None:
-            added = added.with_entry(
-                index, replace(entry, orientation=auto_orientation(image, entry))
-            )
+            # Framed differently: its landmark placement takes care of any turn, so only
+            # which way its bands run is read here (a second turn would only get in the way).
+            polarity = Orientation(dark_bands=auto_orientation(image, entry).dark_bands)
+            added = added.with_entry(index, replace(entry, orientation=polarity))
         return self._editor.commit(f"Add {entry.title}", added)
 
     def _shifted(self, m: Membrane, index: int) -> ImageEntry | None:

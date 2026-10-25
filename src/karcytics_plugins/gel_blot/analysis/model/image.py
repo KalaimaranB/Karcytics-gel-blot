@@ -20,7 +20,7 @@ from karcytics_sdk.contrib.imaging import read_image
 from numpy.typing import NDArray
 from skimage.transform import rotate
 
-from ..image_utils import auto_detect_rotation
+from ..tilt import detect_tilt
 from . import signal
 from .geometry import Rect
 from .placement import Placement
@@ -199,6 +199,11 @@ class Measured:
     signal: NDArray[np.float64]
     saturated: NDArray[np.bool_]
     dark_bands: bool
+    inside: NDArray[np.bool_] | None = None  # pixels from the image (a turn adds empty corners)
+
+    def signal_inside(self) -> NDArray[np.float64]:
+        """The signal with the corners a turn added set to NaN, for finders that must ignore them."""
+        return self.signal if self.inside is None else np.where(self.inside, self.signal, np.nan)
 
 
 def measure(image: BlotImage, entry: ImageEntry) -> Measured:
@@ -212,7 +217,8 @@ def measure(image: BlotImage, entry: ImageEntry) -> Measured:
     clipped = grey <= 0.0 if dark else grey >= 1.0
     sig = entry.orientation.apply(sig, fill=0.0)
     mask = entry.orientation.apply(clipped.astype(np.float64), fill=0.0, order=0) > 0.5
-    return Measured(signal=np.clip(sig, 0.0, 1.0), saturated=mask, dark_bands=dark)
+    inside = entry.orientation.apply(np.ones(grey.shape), fill=0.0, order=0) > 0.5
+    return Measured(signal=np.clip(sig, 0.0, 1.0), saturated=mask, dark_bands=dark, inside=inside)
 
 
 #: Largest tilt looked for when straightening automatically, in degrees.
@@ -230,8 +236,7 @@ def auto_orientation(image: BlotImage, entry: ImageEntry) -> Orientation:
         entry.orientation.flip_horizontal,
         entry.orientation.flip_vertical,
     ).apply(grey, fill=1.0 if dark else 0.0)
-    dark_view = turned if dark else 1.0 - turned
-    angle = auto_detect_rotation(dark_view, angle_range=_TILT_RANGE)
+    angle = detect_tilt(turned, search=_TILT_RANGE)
     if abs(angle) >= _TILT_RANGE - 0.5 or abs(angle) < _MIN_TILT:
         # The search's edge is where it lands when nothing is tilted (no clear
         # peak), and a fraction of a degree is within its error (a smiling gel

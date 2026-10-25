@@ -55,3 +55,20 @@ def test_the_session_opens_each_image_and_flags_its_8_bits(real_image, name):
     assert session.membrane.image.orientation.dark_bands is True
     assert session.membrane.lanes.lanes and session.membrane.bands
     assert any("8-bit" in issue.message for issue in session.issues())
+
+
+def test_the_session_straightens_the_chemi_image_and_finds_its_three_lanes(real_image):
+    """In the straightened frame (6.5° turn, checked by eye: the bands are level), the two
+    experimental lanes and the ladder, which is the narrowest.
+    """
+    from karcytics_plugins.gel_blot.analysis.model.plan import LoadingPlan
+    from karcytics_plugins.gel_blot.analysis.session import BlotSession
+
+    session = BlotSession()
+    session.open_image(
+        real_image(CHEMI), plan=LoadingPlan.from_rows([["Name"], ["−"], ["+"], ["Ladder"]])
+    )
+    assert session.membrane.image.orientation.angle == pytest.approx(6.5, abs=0.5)
+    lanes = session.membrane.lanes.lanes
+    assert [lane.centre for lane in lanes] == pytest.approx((166, 297, 402), abs=20)
+    assert lanes[2].width == min(lane.width for lane in lanes)
