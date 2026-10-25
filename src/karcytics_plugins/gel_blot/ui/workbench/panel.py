@@ -170,7 +170,7 @@ class WorkbenchPanel(PluginBase):
             StepId.BANDS: BandControls(s),
             StepId.PROTEINS: ProteinControls(s, self.presenter.name_target),
             StepId.SIZES: SizesControls(s),
-            StepId.NORMALISE: NormaliseControls(s),
+            StepId.NORMALISE: NormaliseControls(s, self.presenter.set_show_stain),
             StepId.COMPARE: CompareControls(s, c),
             StepId.FIGURE: FigureControls(s, c),
             StepId.EXPORT: ExportControls(s, c),
@@ -307,7 +307,7 @@ class WorkbenchPanel(PluginBase):
         self._filename, self._metadata = None, {}
         self.progress.done = set()
         self.order.reset()
-        self.presenter.forget_levelled()
+        self.presenter.levelled.clear()  # straighten the new images when Straighten opens
         self.choices.export.stem = ""
         self.go_to(StepId.IMAGE)
 

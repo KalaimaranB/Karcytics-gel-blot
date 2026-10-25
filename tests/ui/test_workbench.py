@@ -478,3 +478,14 @@ def test_straighten_turns_each_image_when_it_first_shows_it(sample):
     sample.bench.selection.prepare(1)
     sample.go_to(StepId.STRAIGHTEN)
     assert abs(sample.session.membrane.images[1].orientation.angle) > 2  # the photo's 4° tilt
+
+
+def test_normalise_shows_the_stain_the_lanes_are_divided_by(sample):
+    sample.session.other_images.prepare(1).crop(_photo_box(sample))
+    sample.session.normalise_by("total_protein")
+    sample.go_to(StepId.NORMALISE)
+    assert sample.presenter.stain_shown() == 1
+    controls = sample.controls[StepId.NORMALISE]
+    assert controls.stain.isVisibleTo(controls)
+    controls.stain.click()  # back to the blot
+    assert sample.presenter.stain_shown() is None

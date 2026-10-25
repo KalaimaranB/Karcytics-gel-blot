@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 
 from karcytics_sdk.plugin import (
     BioComboBox,
     BioLineEdit,
+    BioToggleButton,
     repopulate_combo,
     show_toast,
 )
@@ -32,7 +34,12 @@ _TOTAL_PROTEIN = "total_protein"  # the loading choice that means the stain imag
 
 
 class NormaliseControls(StepControls):
-    def __init__(self, session: BlotSession, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        session: BlotSession,
+        show_stain: Callable[[bool], None] | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(session, parent)
         self.box.addWidget(
             section(
@@ -45,6 +52,14 @@ class NormaliseControls(StepControls):
         self.loading.setAccessibleName("Normalise by")
         self.loading.currentIndexChanged.connect(self._set_loading)
         self.box.addWidget(self.loading)
+        self.stain = BioToggleButton("Show the stain")
+        self.stain.setChecked(True)
+        self.stain.setToolTip(
+            "On: the lined-up Ponceau with the lane frames: each lane's whole signal on it is "
+            "what that lane is divided by. Off: the blot."
+        )
+        self.stain.toggled.connect(lambda on: self._show_stain(on, show_stain))
+        self.box.addWidget(self.stain)
         self.box.addWidget(
             section("Compare with", "Fold change = each lane ÷ this lane, protein by protein.")
         )
@@ -61,6 +76,10 @@ class NormaliseControls(StepControls):
             self.session.normalise_by("total_protein")
         else:
             self.session.normalise_by("loading_target", choice)
+
+    def _show_stain(self, on: bool, show: Callable[[bool], None] | None) -> None:
+        if show is not None:
+            show(on)
 
     def _set_control(self) -> None:
         if self.syncing:
@@ -82,6 +101,7 @@ class NormaliseControls(StepControls):
             total = self.session.method("normalize")[0].id == _TOTAL_PROTEIN
             current = _TOTAL_PROTEIN if total else m.normalization.loading_target
             repopulate_combo(self.loading, items, restore_data=current)
+            self.stain.setVisible(total and bool(stains))
             lanes = [("No control lane", -1)] + [
                 (m.plan.lane_name(i), i) for i in range(len(m.lanes))
             ]

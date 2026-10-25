@@ -15,12 +15,13 @@ from PySide6.QtCore import QObject, QPoint, Signal
 from ...analysis.groups import group_summary
 from ...analysis.model.bands import Band, Target, TargetRole
 from ...analysis.model.geometry import Rect
+from ...analysis.model.image import ImageRole
 from ...analysis.pipeline import Stage
 from ...analysis.session import BlotSession
 from ...analysis.steps import BY_ID, Step, StepId
 from .bench.bench import Bench
 from .bench.blot_canvas import Tool
-from .display import display_image, overlay
+from .display import display_image, overlay, stretched
 from .line_up import LineUp, Mode
 from .prepare_order import PREPARE_STEPS
 
@@ -40,7 +41,8 @@ class BenchPresenter(QObject):
         self._bench = bench
         self._line_up = line_up
         self._shown: tuple = ()
-        self._levelled: set[str] = set()  # images straightened automatically already
+        self.levelled: set[str] = set()  # images straightened automatically (a new blot clears it)
+        self.show_stain = True  # Normalise shows the total-protein stain the lanes are divided by
         self._step: Step = BY_ID[StepId.IMAGE]
         canvas = bench.canvas
         canvas.lane_clicked.connect(self._on_lane_clicked)
@@ -99,15 +101,11 @@ class BenchPresenter(QObject):
         if not 0 <= index < len(m.images):
             return
         entry = m.images[index]
-        if entry.path in self._levelled:
+        if entry.path in self.levelled:
             return
-        self._levelled.add(entry.path)
+        self.levelled.add(entry.path)
         if entry.orientation.angle == 0.0:
             self._session.other_images.prepare(index).auto_orient()
-
-    def forget_levelled(self) -> None:
-        """A new blot: straighten its images automatically again when Straighten opens."""
-        self._levelled.clear()
 
     def _subject_changed(self) -> None:
         if self._step.id == StepId.STRAIGHTEN:
@@ -138,9 +136,47 @@ class BenchPresenter(QObject):
         self._keep_selection_valid()
         self._show_selection()
 
+    def set_show_stain(self, on: bool) -> None:
+        """In Normalise, show the lined-up total-protein stain (`on`) or the blot."""
+        self.show_stain = on
+        self._show_image()
+
+    def stain_shown(self) -> int | None:
+        """The total-protein image Normalise shows in place of the blot, if any: the lanes are
+        divided by their whole lanes on it, so that is what to look at.
+        """
+        session = self._session
+        if self._step.id != StepId.NORMALISE or not self.show_stain:
+            return None
+        if session.method("normalize")[0].id != "total_protein":
+            return None
+        placed = session.membrane.placed(ImageRole.TOTAL_PROTEIN)
+        return placed[0] if placed else None
+
+    def _show_stain(self, index: int) -> bool:
+        """Draw image `index` lined up on the blot, with the lane frames and no band boxes."""
+        session, bench = self._session, self._bench
+        m = session.membrane
+        placed = session.derive.placed(m, index)
+        if placed is None:
+            return False
+        key = ("stain", index, m.images[index].placement, m.images[index].orientation)
+        if key != self._shown:
+            shown = 1.0 - stretched(placed.signal)
+            bench.canvas.show_image(shown, placed.saturated, keep_view=True)
+            self._shown = key
+        bench.canvas.set_marks_visible(True, False)
+        bench.canvas.show_regions(None, ())
+        return True
+
     def _show_image(self) -> None:
         """Draw the prepared image (the blot outside Prepare), if it changed, and its frame."""
         session, bench = self._session, self._bench
+        stain = self.stain_shown()
+        if stain is not None and self._show_stain(stain):
+            return
+        if self._step.id == StepId.NORMALISE:
+            bench.canvas.set_marks_visible(True, True)
         m, index = session.membrane, self.prepared
         if not 0 <= index < len(m.images):
             return
