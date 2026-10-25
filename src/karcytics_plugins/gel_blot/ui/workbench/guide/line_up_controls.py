@@ -10,35 +10,49 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from karcytics_sdk.plugin import BioToggleButton
 from karcytics_sdk.plugin.theme_fallback import theme_manager
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget
 
 from ....analysis.session import BlotSession
 from ..line_up import LineUp, Mode
 from ..widgets import button, caption, row
+from ..widgets import small_button as small
 from .controls import StepControls, section
+from .photo_prep import PhotoPrep
 
 _OPACITY_STEPS = 100
 
 
 class NumberedStep(QWidget):
-    """One step of three: a number (a tick once done), a title, what to do, and its controls."""
+    """One step of three: a number (a tick once done), a title, what to do, and its controls.
+
+    A done step folds to its title, with Change to open it again.
+    """
+
+    reopen_requested = Signal(int)
 
     def __init__(self, number: int, title: str, text: str, *controls: QWidget) -> None:
         super().__init__()
         self.number = number
+        self.change = small(
+            "Change", "Open this step again", lambda: self.reopen_requested.emit(number)
+        )
         self.badge = QLabel(str(number))
         self.badge.setFixedSize(22, 22)
         self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.title = QLabel(title)
+        self.title.setWordWrap(True)
         self.text = caption(text)
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(8)
         top.addWidget(self.badge)
         top.addWidget(self.title, 1)
+        top.addWidget(self.change)
         self.body = QWidget()
         body = QVBoxLayout(self.body)
         body.setContentsMargins(30, 0, 0, 0)
@@ -67,18 +81,23 @@ class NumberedStep(QWidget):
             ("color: {FG_PRIMARY};" if open_ or done else "color: {FG_SECONDARY};")
             + " font-weight: 600;",
         )
-        self.body.setVisible(open_ or done)
-        self.body.setEnabled(open_ or done)
+        self.body.setVisible(open_)
+        self.change.setVisible(done and not open_)
 
 
 class PlaceControls(StepControls):
     """Line another image up, the way that fits it, step by step."""
 
     def __init__(
-        self, session: BlotSession, line_up: LineUp, parent: QWidget | None = None
+        self,
+        session: BlotSession,
+        line_up: LineUp,
+        preview: Callable[[float], None],
+        parent: QWidget | None = None,
     ) -> None:
         super().__init__(session, parent)
         self.line_up = line_up
+        self._preview = preview
         self.status = QLabel("")
         self.status.setWordWrap(True)
         self.box.addWidget(self.status)
@@ -91,17 +110,25 @@ class PlaceControls(StepControls):
         self.mode_switch = BioToggleButton("")
         self.mode_switch.toggled.connect(self._switch)
         self.box.addWidget(self.mode_switch)
+        self._reopened: int | None = None  # a done step the user opened again
+        self._last_step, self._last_box = 0, None
+        for numbered in (self.turn_step, self.box_step, self.check_step):
+            numbered.reopen_requested.connect(self._reopen)
         line_up.changed.connect(self.sync)
 
     # ── Building ─────────────────────────────────────────────────────────
 
     def _nudges(self) -> QWidget:
-        return row(
-            button("←", "Nudge left one pixel", lambda: self._nudge(-1, 0)),
-            button("→", "Nudge right one pixel", lambda: self._nudge(1, 0)),
-            button("↑", "Nudge up one pixel", lambda: self._nudge(0, -1)),
-            button("↓", "Nudge down one pixel", lambda: self._nudge(0, 1)),
+        moves = (
+            ("←", "left", -1, 0),
+            ("→", "right", 1, 0),
+            ("↑", "up", 0, -1),
+            ("↓", "down", 0, 1),
         )
+        return row(*(self._arrow(text, way, dx, dy) for text, way, dx, dy in moves))
+
+    def _arrow(self, text: str, way: str, dx: int, dy: int) -> QWidget:
+        return small(text, f"Nudge {way} one pixel", lambda: self._nudge(dx, dy))
 
     def _overlay(self) -> tuple[BioToggleButton, QSlider]:
         blend = BioToggleButton("Show it over the blot")
@@ -142,28 +169,18 @@ class PlaceControls(StepControls):
         layout = QVBoxLayout(holder)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
+        self.prep = PhotoPrep(self.session, self.line_up, self._preview)
+        self.prep.cropping_changed.connect(self.line_up.set_cropping)
         self.turn_step = NumberedStep(
             1,
-            "Turn the photo to match",
-            "Turn it until its lanes run up and down like the blot's, with the ladder on the "
-            "same side. It is straightened for you at each turn.",
-            row(
-                button(
-                    "⟲ 90°", "Turn the photo a quarter anticlockwise", lambda: self.line_up.turn(1)
-                ),
-                button(
-                    "⟳ 90°", "Turn the photo a quarter clockwise", lambda: self.line_up.turn(-1)
-                ),
-            ),
-            row(
-                button(
-                    "⇋ Mirror", "Mirror the photo left to right", lambda: self.line_up.turn(0, True)
-                ),
-            ),
+            "Prepare the photo",
+            "As you did the blot: turn it until its lanes run up and down with the ladder on "
+            "the same side, level it, and crop it to the membrane.",
+            self.prep,
             button(
-                "The lanes match →",
+                "The photo is ready →",
                 "The photo's lanes now run like the blot's",
-                self.line_up.confirm_turn,
+                self._ready,
             ),
         )
         self.box_step = NumberedStep(
@@ -241,6 +258,15 @@ class PlaceControls(StepControls):
 
     # ── Acting ───────────────────────────────────────────────────────────
 
+    def _reopen(self, number: int) -> None:
+        self._reopened = number
+        self.sync()
+
+    def _ready(self) -> None:
+        """The photo is ready: close step 1 (it may have been opened again) and go on."""
+        self._reopened = None
+        self.line_up.confirm_turn()
+
     def _framing(self) -> None:
         if self.line_up.index >= 0:
             self.session.other_images.line_up_framing(self.line_up.index)
@@ -290,9 +316,15 @@ class PlaceControls(StepControls):
                 else ("Back to the box" if way == "points" else "Match points instead (expert)")
             )
             step = line_up.outline_step
+            if step != self._last_step or line_up.outlined_box() != self._last_box:
+                self._reopened = None  # moved on: the step the user opened again is done
+            self._last_step, self._last_box = step, line_up.outlined_box()
+            shown = self._reopened or step
             for numbered in (self.turn_step, self.box_step, self.check_step):
-                numbered.show_state(open_=numbered.number == step, done=numbered.number < step)
+                numbered.show_state(open_=numbered.number == shown, done=numbered.number < step)
             self.waiting.setText(line_up.waiting_for if has_other else "")
+            self.prep.sync()
+            self.prep.crop.setChecked(line_up.cropping)
             self.stretch.setChecked(line_up.stretch)
             opacity = round(line_up.opacity * _OPACITY_STEPS)
             for blend, slider in (

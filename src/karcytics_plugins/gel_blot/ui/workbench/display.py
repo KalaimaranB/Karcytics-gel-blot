@@ -32,10 +32,12 @@ def pixmap(array: np.ndarray) -> QPixmap:
 
 def other_image(session: BlotSession, index: int) -> np.ndarray | None:
     """Image `index` of the membrane in its own frame, grey 0–1, as the imager wrote it."""
-    measured = session.derive.measured_at(session.membrane, index)
-    if measured is None:
+    m = session.membrane
+    measured = session.derive.measured_at(m, index)
+    if measured is None or not 0 <= index < len(m.images):
         return None
-    return display_image(measured.signal, measured.dark_bands, 0.0, 1.0)
+    display = m.images[index].display
+    return display_image(measured.signal, measured.dark_bands, display.low, display.high)
 
 
 def fitted_pixmap(array: np.ndarray, width: int, height: int) -> QPixmap:

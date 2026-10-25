@@ -20,6 +20,7 @@ from .model.placement import (
     Box,
     Pair,
     Placement,
+    PlaceMethod,
     find_shift,
     fit_landmarks,
     framing,
@@ -253,6 +254,62 @@ class MembraneImages:
         if image is not None:  # level its bands, as the blot's are
             turned = replace(turned, orientation=auto_orientation(image, turned))
         return self._set("Turn the photo", index, turned)
+
+    # ── Preparing the other image, as the blot is prepared ───────────────
+
+    def straighten(self, index: int, degrees: float) -> bool:
+        """Turn image `index` by a fine angle. An outline is fitted again from the same box;
+        matching points were clicked in the old frame, so they are dropped.
+        """
+        m = self._editor.membrane
+        if index == m.active or not 0 <= index < len(m.images):
+            return False
+        entry = m.images[index]
+        turned = replace(entry, orientation=replace(entry.orientation, angle=float(degrees)))
+        placement = entry.placement
+        if placement is not None and placement.method == PlaceMethod.LANDMARKS:
+            turned = replace(turned, placement=None)
+        if not self._set("Straighten the photo", index, turned):
+            return False
+        if placement is not None and placement.box is not None:
+            self.outline(index, placement.box)
+        return True
+
+    def auto_straighten(self, index: int) -> bool:
+        m = self._editor.membrane
+        image = self._editor.derive.image_at(m, index)
+        if index == m.active or image is None:
+            return False
+        level = auto_orientation(image, replace(m.images[index], orientation=replace(
+            m.images[index].orientation, angle=0.0)))  # fmt: skip
+        return self.straighten(index, level.angle)
+
+    def crop(self, index: int, rect: Rect | None) -> bool:
+        """Show only `rect` of image `index` (the membrane in a photo); placement is unchanged."""
+        m = self._editor.membrane
+        return (
+            0 <= index < len(m.images)
+            and index != m.active
+            and self._set("Crop the photo", index, replace(m.images[index], crop=rect))
+        )
+
+    def set_display(self, index: int, display: DisplayRange) -> bool:
+        """Change how image `index` looks. Never changes a measurement."""
+        m = self._editor.membrane
+        return (
+            0 <= index < len(m.images)
+            and index != m.active
+            and self._set("Photo contrast", index, replace(m.images[index], display=display))
+        )
+
+    def set_channel(self, index: int, channel: str) -> bool:
+        """Read image `index` from `channel` (a colour photo's red, green or blue, or auto)."""
+        m = self._editor.membrane
+        return (
+            0 <= index < len(m.images)
+            and index != m.active
+            and self._set("Photo channel", index, replace(m.images[index], channel=channel))
+        )
 
     def outline(self, index: int, box: Box) -> bool:
         """Line image `index` up from a box drawn on it around the area the blot shows.

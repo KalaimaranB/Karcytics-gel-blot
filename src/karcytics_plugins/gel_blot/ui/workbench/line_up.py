@@ -19,6 +19,7 @@ from enum import StrEnum
 import numpy as np
 from PySide6.QtCore import QObject, Signal
 
+from ...analysis.model.geometry import Rect
 from ...analysis.model.placement import Box, Pair, Placement, PlaceMethod, pairs_needed
 from ...analysis.session import BlotSession
 
@@ -46,7 +47,8 @@ class LineUp(QObject):
         self.blend = False
         self.mode = Mode.OUTLINE
         self.opacity = OPACITY
-        self.turned = False  # the user said the photo's lanes now run like the blot's
+        self.turned = False  # the user said the photo is ready: turned, level, cropped
+        self.cropping = False  # a drag on the photo draws its crop, not the lanes box
 
     # ── Which image ──────────────────────────────────────────────────────
 
@@ -97,6 +99,19 @@ class LineUp(QObject):
 
     def confirm_turn(self) -> None:
         self.turned = True
+        self.cropping = False
+        self.changed.emit()
+
+    def set_cropping(self, cropping: bool) -> None:
+        self.cropping = cropping
+        self.changed.emit()
+
+    def crop(self, box: Box) -> None:
+        """Frame the photo to `box` (its pixels): only the view, never the placement."""
+        if self.index >= 0 and box[2] > 1 and box[3] > 1:
+            x, y, w, h = (int(round(v)) for v in box)
+            self.session.other_images.crop(self.index, Rect(x, y, w, h))
+        self.cropping = False
         self.changed.emit()
 
     def outline(self, box: Box) -> None:

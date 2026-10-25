@@ -242,7 +242,12 @@ class PlacePane(Pane):
         self._shown: tuple = ()
 
     def _boxed(self, _tool: object, rect: Rect) -> None:
-        self.line_up.outline((rect.x, rect.y, rect.width, rect.height))
+        """A drag on the photo: its crop while cropping, otherwise the box around the lanes."""
+        box = (rect.x, rect.y, rect.width, rect.height)
+        if self.line_up.cropping:
+            self.line_up.crop(box)
+        else:
+            self.line_up.outline(box)
 
     def _hovered(self, x: float, y: float) -> None:
         """Point at the same spot on the blot (once the image is lined up)."""
@@ -289,7 +294,7 @@ class PlacePane(Pane):
             else "Click the same points as on the blot"
         )
         self.canvas.set_tool(Tool.CROP if outline else Tool.POINT)
-        key = (index, entry.path, entry.channel, entry.orientation)
+        key = (index, entry.path, entry.channel, entry.orientation, entry.display)
         measured = self.session.derive.measured_at(m, index)
         if key != self._shown and measured is not None:
             shown = other_image(self.session, index)
@@ -300,6 +305,8 @@ class PlacePane(Pane):
         self.canvas.show_points([] if outline else line_up.image_points(), pending=waiting)
         box = line_up.outlined_box() if outline else None
         self.canvas.show_target(box, "the same lanes" if box else "")
+        self.canvas.show_regions(entry.crop, ())
+        self.canvas.set_focus(entry.crop)
         self._show_fit(entry)
 
     def _show_fit(self, entry: ImageEntry) -> None:

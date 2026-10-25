@@ -436,3 +436,27 @@ def test_starting_another_blot_offers_the_way_back(sample):
     assert sample.start.picker.btn_resume.isVisibleTo(sample.start)
     sample.start.picker.btn_resume.click()
     assert sample.pages.currentIndex() == 1
+
+
+def test_the_photo_is_prepared_like_the_blot_before_boxing(sample):
+    sample.go_to(StepId.PLACE)
+    prep, line_up, entry = sample.controls[StepId.PLACE].prep, sample.line_up, None
+    prep.crop.click()  # crop to the membrane: the next drag on the photo frames it
+    assert line_up.cropping
+    sample.bench.place.canvas.rect_drawn.emit(Tool.CROP, Rect(60, 40, 440, 380))
+    entry = sample.session.membrane.images[1]
+    assert entry.crop == Rect(60, 40, 440, 380) and entry.placement is None
+    assert not line_up.cropping
+    prep.channel.setCurrentIndex(prep.channel.findData("1"))
+    assert sample.session.membrane.images[1].channel == "1"
+    sample.session.other_images.straighten(1, 2.0)
+    assert sample.session.membrane.images[1].orientation.angle == 2.0
+
+
+def test_straightening_an_outlined_photo_fits_the_same_box_again(sample):
+    sample.go_to(StepId.PLACE)
+    sample.line_up.outline((80, 60, 360, 300))
+    before = sample.session.membrane.images[1].placement
+    sample.session.other_images.straighten(1, 1.5)
+    after = sample.session.membrane.images[1].placement
+    assert after is not None and after.box == before.box and after.matrix != before.matrix

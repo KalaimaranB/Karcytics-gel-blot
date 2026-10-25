@@ -119,6 +119,19 @@ def button(text: str, tip: str, run: Callable[[], object]) -> SecondaryButton:
     return widget
 
 
+def small_button(text: str, tip: str, run: Callable[[], object]) -> StyledButton:
+    """A compact button (an arrow, "Change") that doesn't widen a narrow panel."""
+    widget = StyledButton(text)
+    widget.setToolTip(tip)
+    widget.set_look(
+        "QPushButton { padding: 2px 8px; font-size: 12px; color: {FG_PRIMARY}; "
+        "background: {BG_MEDIUM}; border: 1px solid {BORDER}; border-radius: 6px; } "
+        "QPushButton:hover { border-color: {ACCENT_PRIMARY}; }"
+    )
+    widget.clicked.connect(lambda: run())
+    return widget
+
+
 def row(*widgets: QWidget, stretch: bool = True) -> QWidget:
     """`widgets` side by side, left-aligned."""
     holder = QWidget()

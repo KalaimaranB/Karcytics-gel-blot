@@ -160,7 +160,7 @@ class WorkbenchPanel(PluginBase):
             StepId.IMAGE: ImageStepControls(s),
             StepId.STRAIGHTEN: StraightenControls(s, self.presenter.preview_angle),
             StepId.CROP: self.crop_controls,
-            StepId.PLACE: PlaceControls(s, self.line_up),
+            StepId.PLACE: PlaceControls(s, self.line_up, self.bench.place.canvas.preview_rotation),
             StepId.LANES: LaneControls(s),
             StepId.SAMPLES: SampleControls(s),
             StepId.BANDS: BandControls(s),
