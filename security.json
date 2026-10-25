@@ -79,7 +79,7 @@
         "src/karcytics_plugins/gel_blot/ui/workbench/bench/__init__.py": "1887d282e49745f0a7329493948f678f8d9237b6b69eb0d3faa02a06f0cd6821",
         "src/karcytics_plugins/gel_blot/ui/workbench/bench/aligned.py": "9cf44bd1900f63622a2cf92e3a589c4232f9410c4ac4f2475bb2bb68d1f369cd",
         "src/karcytics_plugins/gel_blot/ui/workbench/bench/bench.py": "0201297e00eab1453a08dfbdc05780756450357529cbec48511fe4599a249c4c",
-        "src/karcytics_plugins/gel_blot/ui/workbench/bench/blot_canvas.py": "1cc996a0a29a20059a4128a71c10d0423969192a77489eca135226662f829527",
+        "src/karcytics_plugins/gel_blot/ui/workbench/bench/blot_canvas.py": "d25af2c2bf33f09848094137a624c2f7de0c3d2213f651441c59bc5c720b27f0",
         "src/karcytics_plugins/gel_blot/ui/workbench/bench/charts.py": "d3c2a341d80ca0b556ec349cc20e5b80874ba3fef1e41a2b56c8a76d50ceff17",
         "src/karcytics_plugins/gel_blot/ui/workbench/bench/column_views.py": "77de4cf251b5141d8d9439d5fbaa289a1410bf6156c70dd063ab55bf535410ed",
         "src/karcytics_plugins/gel_blot/ui/workbench/bench/lane_axis.py": "9c3953d6becc9bc2e1a4937408018ec72c66ffb5134d653c216b3907d6989355",

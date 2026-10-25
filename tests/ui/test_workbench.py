@@ -517,3 +517,15 @@ def test_an_image_picked_from_outside_the_project_is_offered_a_copy(panel, tmp_p
         assert panel.opener.open_image(str(picked))
     asked.assert_called_once()
     assert added == [True] and panel.session.membrane.image.path == str(copied)
+
+
+def test_the_canvas_has_no_scroll_bars_to_loop_on(sample):
+    """Fitted to the crop, a scroll bar that comes and goes resized and refitted the canvas
+    forever (the beach ball at Find lanes); the wheel zooms and Ctrl + drag pans instead.
+    """
+    from PySide6.QtCore import Qt
+
+    off = Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    for canvas in (sample.bench.canvas, sample.bench.place.canvas):
+        assert canvas.horizontalScrollBarPolicy() == off
+        assert canvas.verticalScrollBarPolicy() == off

@@ -73,6 +73,11 @@ class BlotCanvas(ImageView):
         self._overlay_item: QGraphicsPixmapItem | None = None
         self._blend_opacity = 1.0
         self._focus: QRectF | None = None
+        # No scroll bars (the wheel zooms, Ctrl + drag pans). Fitted to the crop, the rest of the
+        # image lies outside the view, so a scroll bar would appear, narrow the view, refit it,
+        # vanish, and so on: a resize loop that froze the app (the beach ball at Find lanes).
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         for bar in (self.horizontalScrollBar(), self.verticalScrollBar()):
             bar.valueChanged.connect(self.view_changed)
         self.zoom_changed.connect(self.view_changed)
