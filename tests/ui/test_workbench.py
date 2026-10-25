@@ -489,3 +489,31 @@ def test_normalise_shows_the_stain_the_lanes_are_divided_by(sample):
     assert controls.stain.isVisibleTo(controls)
     controls.stain.click()  # back to the blot
     assert sample.presenter.stain_shown() is None
+
+
+def test_an_image_picked_from_outside_the_project_is_offered_a_copy(panel, tmp_path, monkeypatch):
+    """Like the other modules: the SDK offers to copy it into the project's assets."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from karcytics_plugins.gel_blot.analysis.synthetic import write_sample
+
+    picked = write_sample(tmp_path / "elsewhere")
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    copied = assets / picked.name
+    added = []
+
+    def add_image(path, copy):
+        added.append(copy)
+        copied.write_bytes(Path(path).read_bytes())
+        return "hash"
+
+    project = SimpleNamespace(
+        assets_dir=assets, add_image=add_image, get_asset_path=lambda _h: copied
+    )
+    monkeypatch.setattr(panel, "window", lambda: SimpleNamespace(project_manager=project))
+    with patch("karcytics_sdk.plugin.dialogs.ask_yes_no", return_value=True) as asked:
+        assert panel.opener.open_image(str(picked))
+    asked.assert_called_once()
+    assert added == [True] and panel.session.membrane.image.path == str(copied)

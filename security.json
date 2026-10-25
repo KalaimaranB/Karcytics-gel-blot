@@ -103,7 +103,7 @@
         "src/karcytics_plugins/gel_blot/ui/workbench/journey.py": "1696c67c8ed9bff6afb042d8fb306132cf9629a01faab21f266a0ec4d4246657",
         "src/karcytics_plugins/gel_blot/ui/workbench/legacy.py": "3e311c1da09da1d0741fc613b9d623093a5fef4fd3511a04fd454d8b1d06e303",
         "src/karcytics_plugins/gel_blot/ui/workbench/line_up.py": "e820ab9c7389bb3f298d10366f9ff20c0329b5b6de6317377a76f18d8b8e9e0e",
-        "src/karcytics_plugins/gel_blot/ui/workbench/opening.py": "401f3aef57ad3625b91567f3d44d6705a01d3fb64c23d7fa23c9c2cba357c5b8",
+        "src/karcytics_plugins/gel_blot/ui/workbench/opening.py": "3366e948cdce7b0885fb1adf4bda168d6ebb415bb190e8d50f078cb4de4f5e8c",
         "src/karcytics_plugins/gel_blot/ui/workbench/panel.py": "b1e3e882e78d980c17b6d282d1c9d34c731b2362b1d1b05ce1dd97376a53bede",
         "src/karcytics_plugins/gel_blot/ui/workbench/preferences.py": "0ee6c8ef8b99f87cef15e037f72eb5c0d91c601cf34998a528f2c8071e2fbe1b",
         "src/karcytics_plugins/gel_blot/ui/workbench/prepare_order.py": "dc51b3524378fda39acdfe01cde6954dc8a587053683060a54edcbb2fdc8d611",

@@ -2,7 +2,10 @@
 
 The panel hands in its session, itself (for dialogs and toasts) and a
 callback for a freshly opened blot, so it can forget the last workflow's
-file name and confirmed steps and go to the first step.
+file name and confirmed steps and go to the first step. A file the user
+picks is brought into the open project first (the SDK's
+``bring_into_project``: a copy into its assets is offered when it lies
+outside them), so the workflow keeps the project's own path.
 """
 
 from __future__ import annotations
@@ -12,7 +15,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from karcytics_sdk.plugin import PluginBase
-from karcytics_sdk.plugin.dialogs import get_image_path, show_error
+from karcytics_sdk.plugin.dialogs import bring_into_project, get_image_path, show_error
 
 from ...analysis import assays
 from ...analysis.assays import Assay
@@ -35,9 +38,21 @@ class Opener:
         self.session, self.panel, self._opened = session, panel, opened
 
     def open_image(
-        self, path: str, plan: LoadingPlan | None = None, assay: Assay | None = None
+        self,
+        path: str,
+        plan: LoadingPlan | None = None,
+        assay: Assay | None = None,
+        picked: bool = True,
     ) -> bool:
-        """Open `path` as a new blot measured as `assay` (by default as it was last time)."""
+        """Open `path` as a new blot measured as `assay` (by default as it was last time).
+
+        A file the user just `picked` is brought into the project first.
+        """
+        if picked:
+            brought = bring_into_project(self.panel, path)
+            if brought is None:
+                return False
+            path = brought
         assay = assay or assays.get(recent_assay(path) or self.session.assay.id)
         defaults = {f: (d.get("method", ""), d.get("params", {})) for f, d in my_defaults().items()}
         try:
@@ -65,14 +80,15 @@ class Opener:
                 self.add_image(path, slot.role)
 
     def open_recent(self, path: str) -> None:
-        self.open_image(path, assay=assays.get(recent_assay(path) or assays.DEFAULT.id))
+        assay = assays.get(recent_assay(path) or assays.DEFAULT.id)
+        self.open_image(path, assay=assay, picked=False)
 
     def open_sample(self, assay_id: str = "") -> None:
         """The sample blot as `assay_id`, with the stain image that assay takes."""
         assay = assays.get(assay_id)
         folder = Path(tempfile.gettempdir()) / "karcytics_gel_blot"
         plan = LoadingPlan.from_rows(sample_plan_rows())
-        if not self.open_image(str(write_sample(folder)), plan, assay):
+        if not self.open_image(str(write_sample(folder)), plan, assay, picked=False):
             return
         stain = assay.stain
         if stain is not None:
@@ -96,7 +112,13 @@ class Opener:
             self.add_image(path, role)
 
     def add_image(self, path: str, role: ImageRole) -> bool:
-        """Add `path` to the membrane as `role`, and say what comes next for it."""
+        """Add `path` (brought into the project first) to the membrane as `role`, and say what
+        comes next for it.
+        """
+        brought = bring_into_project(self.panel, path)
+        if brought is None:
+            return False
+        path = brought
         slot = self.session.assay.slot_for(role)
         try:
             added = self.session.other_images.add(path, role, slot.channel if slot else "")
