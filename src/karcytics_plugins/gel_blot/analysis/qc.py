@@ -15,7 +15,7 @@ from enum import IntEnum
 
 from .model.image import BlotImage, ImageRole
 from .model.membrane import Membrane
-from .model.placement import LOOSE_FIT_PX, PlaceMethod
+from .model.placement import LOOSE_FIT_PX, PlaceMethod, doubts
 from .model.plan import LaneKind
 from .pipeline import Stage
 from .quantify import BandTable, LaneTotals
@@ -215,6 +215,16 @@ def unplaced_images(ctx: QCContext) -> list[Issue]:
                     "Check the landmark pairs.",
                 )
             )
+        elif entry.placement.pairs and ctx.image is not None:
+            worries = doubts(entry.placement, ctx.image.shape)
+            issues += [
+                Issue(
+                    Stage.IMAGES,
+                    Severity.INFO if w.startswith("Two pairs") else Severity.WARNING,
+                    w,
+                )
+                for w in worries
+            ]
     return issues
 
 

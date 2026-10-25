@@ -2,7 +2,8 @@
 
 Top to bottom, every step has the same shape:
 
-1. "Prepare · step 2 of 14", the step's title and one sentence;
+1. "Prepare · step 2 of 14", the step's title and one sentence (in the
+   assay's words), and the assay's tip for the step;
 2. the checklist, which ticks itself and offers a fix where one exists;
 3. the step's main controls;
 4. *Fine-tune*: the method boxes (help, citation, reset, save as my defaults);
@@ -16,6 +17,7 @@ from karcytics_sdk.plugin.theme_fallback import theme_manager
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
+from ....analysis.assays import Assay
 from ....analysis.session import BlotSession
 from ....analysis.steps import GROUPS, STEPS, Item, Step, StepId
 from .checklist import ChecklistView
@@ -31,22 +33,30 @@ FINE_FAMILIES = {
     StepId.NORMALISE: ("normalize",),
 }
 
-#: The Continue button's words: what you confirm, then where it goes.
-NEXT = {
-    StepId.IMAGE: "Looks right · Straighten",
-    StepId.STRAIGHTEN: "Level · Crop",
-    StepId.CROP: "Cropped · Line up",
-    StepId.PLACE: "Lined up · Find lanes",
-    StepId.LANES: "Lanes right · Name samples",
-    StepId.SAMPLES: "Named · Background",
-    StepId.BACKGROUND: "Looks right · Find bands",
-    StepId.BANDS: "Bands right · Name proteins",
-    StepId.PROTEINS: "Named · Sizes",
-    StepId.SIZES: "Skip for now · Normalise",
-    StepId.NORMALISE: "Normalised · Compare",
-    StepId.COMPARE: "Done · Figure",
-    StepId.FIGURE: "Looks good · Export",
+#: The Continue button's words: what you confirm (the next step's name follows).
+CONFIRM = {
+    StepId.IMAGE: "Looks right",
+    StepId.STRAIGHTEN: "Level",
+    StepId.CROP: "Cropped",
+    StepId.PLACE: "Lined up",
+    StepId.LANES: "Lanes right",
+    StepId.SAMPLES: "Named",
+    StepId.BACKGROUND: "Looks right",
+    StepId.BANDS: "Bands right",
+    StepId.PROTEINS: "Named",
+    StepId.SIZES: "Skip for now",
+    StepId.NORMALISE: "Normalised",
+    StepId.COMPARE: "Done",
+    StepId.FIGURE: "Looks good",
 }
+
+
+def next_words(step: Step, steps: list[Step]) -> str:
+    """The Continue button's words at `step`: "Cropped · Find lanes"."""
+    at = steps.index(step) if step in steps else -1
+    if at < 0 or at + 1 >= len(steps):
+        return "Continue"
+    return f"{CONFIRM.get(step.id, 'Continue')} · {steps[at + 1].name}"
 
 
 class StepPage(QWidget):
@@ -116,6 +126,9 @@ class GuidePanel(QWidget):
         self.title.setWordWrap(True)
         self.sentence = QLabel("")
         self.sentence.setWordWrap(True)
+        self.tip = QLabel("")
+        self.tip.setWordWrap(True)
+        self.tip.setTextFormat(Qt.TextFormat.RichText)
         self.checklist = ChecklistView()
         self.checklist.fix_requested.connect(self.fix_requested)
 
@@ -137,6 +150,7 @@ class GuidePanel(QWidget):
         column.addWidget(self.kicker)
         column.addWidget(self.title)
         column.addWidget(self.sentence)
+        column.addWidget(self.tip)
         column.addWidget(self.checklist)
         column.addSpacing(4)
         column.addWidget(self.stack)
@@ -162,6 +176,9 @@ class GuidePanel(QWidget):
         outer.setSpacing(0)
         outer.addWidget(scroll, 1)
         outer.addLayout(footer)
+        self._style()
+
+    def _style(self) -> None:
         theme_manager.apply_style(
             self, "QWidget#GelBlotGuide { background: {BG_DARK}; border-left: 1px solid {BORDER}; }"
         )
@@ -173,15 +190,32 @@ class GuidePanel(QWidget):
             self.title, "color: {FG_PRIMARY}; font-size: 17px; font-weight: 600;"
         )
         theme_manager.apply_style(self.sentence, "color: {FG_SECONDARY};")
+        theme_manager.apply_style(
+            self.tip,
+            "color: {FG_PRIMARY}; background: {BG_MEDIUM}; border-left: 3px solid {ACCENT_PRIMARY}; "
+            "border-radius: 4px; padding: 7px 9px; font-size: 12px;",
+        )
 
-    def show_step(self, step: Step, next_text: str = "") -> None:
-        self.kicker.setText(f"{GROUPS[step.group].upper()} · STEP {step.index + 1} OF {len(STEPS)}")
+    def show_step(
+        self,
+        step: Step,
+        steps: list[Step] | None = None,
+        assay: Assay | None = None,
+        next_text: str = "",
+    ) -> None:
+        """Open `step` of `steps` (the assay's), in `assay`'s words."""
+        steps = steps if steps is not None else list(STEPS)
+        at = steps.index(step) if step in steps else step.index
+        self.kicker.setText(f"{GROUPS[step.group].upper()} · STEP {at + 1} OF {len(steps)}")
         self.title.setText(step.title)
-        self.sentence.setText(step.sentence)
+        self.sentence.setText(assay.sentence(step.id, step.sentence) if assay else step.sentence)
+        tip = assay.tips.get(step.id, "") if assay else ""
+        self.tip.setText(f"<b>{assay.icon} {assay.name}</b><br>{tip}" if assay and tip else "")
+        self.tip.setVisible(bool(tip))
         for step_id, page in self.pages.items():
             page.setVisible(step_id == step.id)
-        self.back.setEnabled(step.index > 0)
-        self.next.setText(f"{next_text or NEXT.get(step.id, 'Continue')} →")
+        self.back.setEnabled(at > 0)
+        self.next.setText(f"{next_text or next_words(step, steps)} →")
         self.pages[step.id].sync()
 
     def show_checklist(self, items: list[Item]) -> None:

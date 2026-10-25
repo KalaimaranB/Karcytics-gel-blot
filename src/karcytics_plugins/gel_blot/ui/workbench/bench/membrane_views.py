@@ -1,8 +1,10 @@
 """The membrane's images: the list on Check image, and the Line up pane.
 
 The list shows every image of the membrane (the measured one first) with
-a thumbnail, its role, exposure, saturation and whether it is lined up,
-and edits them through ``session.other_images``. The Line up pane shows
+a thumbnail, what it is in this assay ("Blot", "Ponceau stain photo"),
+exposure, saturation and whether it is lined up, and edits them through
+``session.other_images``. An image the assay asks for but that isn't there
+yet shows as an empty row with its own Add button. The Line up pane shows
 the other image beside the blot for clicking landmarks, and how well the
 placement fits.
 """
@@ -13,8 +15,10 @@ from collections.abc import Callable
 
 from karcytics_sdk.plugin import BioCaptionLabel, BioComboBox, BioDoubleSpinBox, repopulate_combo
 from karcytics_sdk.plugin.theme_fallback import theme_manager
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QGridLayout, QLabel, QVBoxLayout, QWidget
 
+from ....analysis.assays import ImageSlot
 from ....analysis.model.image import ImageEntry, ImageRole
 from ....analysis.session import BlotSession
 from ..display import fitted_pixmap, other_image, shown_image
@@ -42,19 +46,27 @@ def placement_words(entry: ImageEntry) -> str:
     if p is None:
         return "not lined up"
     if p.pairs:
-        return f"lined up · {len(p.pairs)} pairs · ±{p.residual:.1f} px"
+        fit = f" · ±{p.residual:.1f} px" if len(p.pairs) > 2 else ""
+        return f"lined up · {len(p.pairs)} pairs{fit}"
     return "lined up · same framing"
 
 
 class ImageRow(Card):
-    """One image: thumbnail, name, what it is for, exposure, and a line about it."""
+    """One image: thumbnail, what it is in this assay, its file, exposure, and a line about it."""
 
-    def __init__(self, session: BlotSession, index: int, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        session: BlotSession,
+        index: int,
+        line_up: Callable[[int], None] | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent, margins=8)
         self.session, self.index = session, index
         m = session.membrane
         entry = m.images[index]
         measured = index == m.active
+        assay = session.assay
         grid = QGridLayout()
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setHorizontalSpacing(8)
@@ -65,7 +77,8 @@ class ImageRow(Card):
         if shown is not None:
             self.thumb.setPixmap(fitted_pixmap(shown, THUMB_W, THUMB_H))
         grid.addWidget(self.thumb, 0, 0, 3, 1)
-        title = QLabel(entry.title)
+        kind = assay.slots[0].name if measured else assay.image_name(entry.role)
+        title = QLabel(f"{kind}  ·  <span style='font-weight: 400;'>{entry.title}</span>")
         theme_manager.apply_style(title, "color: {FG_PRIMARY}; font-weight: 600;")
         grid.addWidget(title, 0, 1, 1, 2)
         self.role = BioComboBox()
@@ -74,6 +87,7 @@ class ImageRow(Card):
             self.role, [(r.label, r.value) for r in ImageRole], restore_data=entry.role.value
         )
         self.role.setEnabled(not measured)
+        self.role.setVisible(not measured and assay.slot_for(entry.role) is None)
         self.role.currentIndexChanged.connect(self._set_role)
         self.exposure = BioDoubleSpinBox()
         self.exposure.setAccessibleName("Exposure time")
@@ -86,14 +100,22 @@ class ImageRow(Card):
         grid.addWidget(self.role, 1, 1)
         grid.addWidget(self.exposure, 1, 2)
         saturated = self._saturated()
-        line = "measured · the lanes are drawn on it" if measured else placement_words(entry)
+        line = (
+            "measured: the lanes and bands are read from it"
+            if measured
+            else f"used for loading only · {placement_words(entry)}"
+        )
         self.note = BioCaptionLabel(f"{line} · {saturated:.2f}% saturated")
+        self.note.setWordWrap(True)
         grid.addWidget(self.note, 2, 1, 1, 2)
         grid.setColumnStretch(1, 1)
         self.layout_.addLayout(grid)
         if not measured:
             remove = button("Remove", "Take this image off the membrane", self._remove)
             grid.addWidget(remove, 0, 3)
+            if entry.placement is None and line_up is not None:
+                go = button("Line up →", "Line this image up with the blot", lambda: line_up(index))
+                grid.addWidget(go, 1, 3)
 
     def _saturated(self) -> float:
         measured = self.session.derive.measured_at(self.session.membrane, self.index)
@@ -110,41 +132,69 @@ class ImageRow(Card):
         self.session.other_images.remove(self.index)
 
 
-class ImageList(QWidget):
-    """Every image of the membrane, and the button that adds one."""
+class MissingRow(Card):
+    """An image the assay asks for that isn't there yet: what it is, and a button to add it."""
 
     def __init__(
-        self, session: BlotSession, add: Callable[[], None], parent: QWidget | None = None
+        self, slot: ImageSlot, add: Callable[[ImageRole], None], parent: QWidget | None = None
+    ) -> None:
+        super().__init__(parent, margins=8)
+        title = QLabel(f"{slot.name}  ·  <span style='font-weight: 400;'>not added yet</span>")
+        theme_manager.apply_style(title, "color: {ACCENT_WARNING}; font-weight: 600;")
+        what = BioCaptionLabel(slot.what)
+        what.setWordWrap(True)
+        self.add = button(f"Add the {slot.in_text}…", slot.what, lambda: add(slot.role))
+        self.layout_.addWidget(title)
+        self.layout_.addWidget(what)
+        self.layout_.addWidget(self.add)
+
+
+class ImageList(QWidget):
+    """Every image of the membrane, the ones the assay still asks for, and an Add button."""
+
+    line_up_requested = Signal(int)  # an image's index
+
+    def __init__(
+        self,
+        session: BlotSession,
+        add: Callable[..., None],
+        parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.session = session
+        self._add = add
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
-        layout.addWidget(
-            PaneHeader(
-                "Images of this membrane",
-                "Add a total-protein stain (Ponceau, Coomassie, stain-free) to normalise to "
-                "whole lanes, or a photo of the ladder.",
-            )
-        )
+        self.header = PaneHeader("Images of this membrane", "")
+        layout.addWidget(self.header)
         self.rows = QVBoxLayout()
         self.rows.setSpacing(6)
         layout.addLayout(self.rows)
-        self.add = button("Add a stain or photo…", "Add another image of this membrane", add)
+        self.add = button("Add another image…", "Add another image of this membrane", add)
         layout.addWidget(self.add)
         self._shown: tuple = ()
 
     def refresh(self) -> None:
-        m = self.session.membrane
-        key = (m.images, m.active)
+        m, assay = self.session.membrane, self.session.assay
+        key = (m.images, m.active, assay.id)
         if key == self._shown:
             return
         self._shown = key
         clear_layout(self.rows)
         order = [m.active, *m.others()] if m.image is not None else []
         for index in order:
-            self.rows.addWidget(ImageRow(self.session, index))
+            self.rows.addWidget(ImageRow(self.session, index, self.line_up_requested.emit))
+        roles = {e.role for i, e in enumerate(m.images) if i != m.active}
+        missing = [s for s in assay.slots[1:] if s.role not in roles]
+        for slot in missing:
+            self.rows.addWidget(MissingRow(slot, self._add))
+        stain = assay.stain
+        self.header.set_note(
+            f"The blot is measured; the {stain.in_text} only says how much protein each lane holds."
+            if stain is not None
+            else "The blot is measured. Add a stain or a ladder photo if you have one.",
+        )
 
 
 class PlacePane(Pane):
@@ -202,6 +252,13 @@ class PlacePane(Pane):
             self.facts.set_facts([])
             return
         entry = m.images[index]
+        name = self.session.assay.image_name(entry.role)
+        self.header.title.setText(f"{name}  ·  {entry.title}")
+        self.header.set_note(
+            "Click the same points as on the blot"
+            if entry.placement is None or entry.placement.pairs
+            else "Lined itself up: same framing as the blot"
+        )
         key = (index, entry.path, entry.channel, entry.orientation)
         measured = self.session.derive.measured_at(m, index)
         if key != self._shown and measured is not None:

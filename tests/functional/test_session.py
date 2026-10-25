@@ -146,8 +146,7 @@ def test_saturated_bands_are_flagged(tmp_path):
     assert table[table["lane"] == 1]["saturated"].any()
     assert not table[table["lane"] == 0]["saturated"].any()
     assert any("saturated" in i.message for i in s.issues())
-    worst, messages, done = s.stage_state(Stage.BANDS)
-    assert worst is Severity.WARNING and done and messages
+    assert any(i.stage == Stage.BANDS and i.severity is Severity.WARNING for i in s.issues())
 
 
 def test_save_and_load_give_the_same_numbers(session, tmp_path):

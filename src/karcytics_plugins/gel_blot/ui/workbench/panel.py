@@ -12,14 +12,12 @@ page, moving between steps, undo, saving, loading, exporting and autosave.
 
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
 from typing import Any
 
-from karcytics_sdk.plugin import BioCaptionLabel, PluginBase, PluginState
+from karcytics_sdk.plugin import BioCaptionLabel, BioMenu, PluginBase, PluginState
 from karcytics_sdk.plugin.dialogs import (
     SaveWorkflowDialog,
-    get_image_path,
     show_error,
     show_warning,
 )
@@ -35,14 +33,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...analysis import export
+from ...analysis import assays, export
+from ...analysis.assays import Assay
 from ...analysis.export import ExportKind
-from ...analysis.model.plan import LoadingPlan
 from ...analysis.pipeline import Stage
 from ...analysis.session import BlotSession
 from ...analysis.state import GelBlotState
 from ...analysis.steps import BY_ID, STEPS, Step, StepId, checklist, steps_in
-from ...analysis.synthetic import sample_plan_rows, write_sample, write_sample_stain
 from . import preferences
 from .bench.bench import GESTURES, Bench
 from .bench.blot_canvas import Tool
@@ -56,14 +53,14 @@ from .guide.lanes_bands import (
     SampleControls,
     SizesControls,
 )
-from .guide.method_box import my_defaults
 from .guide.panel import GuidePanel
 from .guide.prepare import CropControls, ImageStepControls, PlaceControls, StraightenControls
 from .guide.results import CompareControls, ExportControls, FigureControls, NormaliseControls
 from .journey import StepBar, thumbnail
 from .line_up import LineUp
+from .opening import Opener
 from .progress import Progress, plural
-from .start_page import StartPage, remember_recent
+from .start_page import StartPage
 from .views.compare import CompareView
 from .views.export import ExportView
 from .views.figure import FigureView
@@ -118,7 +115,8 @@ class WorkbenchPanel(PluginBase):
 
         self.start = StartPage()
         self.line_up = LineUp(self.session, self)
-        self.bench = Bench(self.session, self.line_up, self._add_image)
+        self.opener = Opener(self.session, self, self._opened)
+        self.bench = Bench(self.session, self.line_up, self.opener.choose_other)
         self.presenter = BenchPresenter(self.session, self.bench, self.line_up, self)
         self.controls = self._build_controls()
         self.guide = GuidePanel(self.session, self.controls)
@@ -132,7 +130,7 @@ class WorkbenchPanel(PluginBase):
             [
                 ("↶", "Undo (Ctrl+Z)", self.undo),
                 ("↷", "Redo (Ctrl+Shift+Z)", self.redo),
-                ("＋", "Open another blot image", self._choose_image),
+                ("＋", "Start another blot: choose what to measure", self._new_blot),
                 ("⤓", "Save this workflow in the project", self._save),
                 ("?", "Mouse and keyboard shortcuts", self._toggle_shortcuts),
             ]
@@ -203,11 +201,16 @@ class WorkbenchPanel(PluginBase):
         self.guide.back_requested.connect(self.back)
         self.guide.next_requested.connect(self.continue_)
         self.guide.fix_requested.connect(self.session.apply_fix)
-        self.start.open_requested.connect(self._choose_image)
-        self.start.sample_requested.connect(self._open_sample)
-        self.start.path_chosen.connect(self.open_image)
-        self.bench.canvas.files_dropped.connect(lambda paths: self.open_image(paths[0]))
-        self.bench.canvas.load_requested.connect(self._choose_image)
+        self.start.start_requested.connect(self.opener.start)
+        self.start.sample_requested.connect(self.opener.open_sample)
+        self.start.path_chosen.connect(self.opener.open_recent)
+        self.start.resume_requested.connect(lambda: self.pages.setCurrentIndex(1))
+        self.bar.assay_requested.connect(self.set_assay)
+        # Go to Line up first (it picks the first image), then choose the one asked for.
+        self.bench.image_list.line_up_requested.connect(lambda _i: self.go_to(StepId.PLACE))
+        self.bench.image_list.line_up_requested.connect(self.line_up.choose)
+        self.bench.canvas.files_dropped.connect(lambda paths: self.opener.open_image(paths[0]))
+        self.bench.canvas.load_requested.connect(self.opener.choose_image)
         self.presenter.hint.connect(self.hint.setText)
         self.crop_controls.tool_changed.connect(self.bench.canvas.set_tool)
         self.presenter.rect_tool_used.connect(
@@ -217,6 +220,12 @@ class WorkbenchPanel(PluginBase):
 
     # ── Moving between steps ─────────────────────────────────────────────
 
+    @property
+    def steps(self) -> list[Step]:
+        """The steps this assay walks through (a single-image assay has no Line up)."""
+        skips = self.session.assay.skips
+        return [s for s in STEPS if s.id not in skips]
+
     def _on_step_clicked(self, index: int) -> None:
         if index >= 0:
             self.go_to(STEPS[index].id)
@@ -224,10 +233,16 @@ class WorkbenchPanel(PluginBase):
         group = -1 - index
         if group == self.step.group:
             return
-        self.go_to(self.progress.first_open(self.step, steps_in(group)).id)
+        shown = [s for s in steps_in(group) if s in self.steps]
+        self.go_to(self.progress.first_open(self.step, shown).id)
 
     def go_to(self, step_id: StepId) -> None:
-        self.step = BY_ID[step_id]
+        steps = self.steps
+        step = BY_ID[step_id]
+        if step not in steps:  # skipped by this assay: the next step it has
+            step = next((s for s in steps if s.index > step.index), steps[-1])
+        self.step = step
+        step_id = step.id
         views: dict[StepId, QWidget] = {
             StepId.COMPARE: self.compare,
             StepId.FIGURE: self.figure,
@@ -241,11 +256,13 @@ class WorkbenchPanel(PluginBase):
             self.hint.setText(self.step.hint)
         if step_id == StepId.CROP:
             self.crop_controls.set_tool(Tool.CROP)
-        self.guide.show_step(self.step, self._next_text())
+        self.guide.show_step(self.step, steps, self.session.assay, self._next_text())
         self._refresh_chrome()
 
     def back(self) -> None:
-        self.go_to(STEPS[max(0, self.step.index - 1)].id)
+        steps = self.steps
+        at = steps.index(self.step) if self.step in steps else 0
+        self.go_to(steps[max(0, at - 1)].id)
 
     def continue_(self) -> None:
         """Confirm the open step and go on; on Export, write the chosen exports."""
@@ -254,7 +271,9 @@ class WorkbenchPanel(PluginBase):
             self._export()
             self._refresh_chrome()
             return
-        self.go_to(STEPS[self.step.index + 1].id)
+        steps = self.steps
+        at = steps.index(self.step) if self.step in steps else 0
+        self.go_to(steps[min(len(steps) - 1, at + 1)].id)
 
     def _next_text(self) -> str:
         if self.step.id != StepId.EXPORT:
@@ -263,46 +282,50 @@ class WorkbenchPanel(PluginBase):
 
     # ── Opening ──────────────────────────────────────────────────────────
 
-    def _choose_image(self) -> None:
-        path = get_image_path(self, "Open a blot image")
-        if path:
-            self.open_image(path)
-
-    def _add_image(self) -> None:
-        path = get_image_path(self, "Add an image of this membrane")
-        if not path:
-            return
-        try:
-            added = self.session.other_images.add(path)
-        except (OSError, ValueError) as exc:
-            show_error(self, "Could not add the image", f"{Path(path).name}:\n{exc}")
-            return
-        if added:
-            entry = self.session.membrane.images[-1]
-            where = "It is lined up (same framing)." if entry.placement else "Line it up next."
-            self.show_toast(f"Added {entry.title} as {entry.role.label.lower()}. {where}")
-
-    def open_image(self, path: str, plan: LoadingPlan | None = None) -> None:
-        defaults = {f: (d.get("method", ""), d.get("params", {})) for f, d in my_defaults().items()}
-        try:
-            self.session.open_image(path, plan, defaults)
-        except (OSError, ValueError) as exc:
-            show_error(self, "Could not open the image", f"{Path(path).name}:\n{exc}")
-            return
+    def _opened(self) -> None:
+        """A new blot is open: forget the last workflow's file and confirmed steps."""
         self._filename, self._metadata = None, {}
         self.progress.done = set()
         self.choices.export.stem = ""
-        if plan is None:
-            remember_recent(path)
         self.go_to(StepId.IMAGE)
 
-    def _open_sample(self) -> None:
-        folder = Path(tempfile.gettempdir()) / "karcytics_gel_blot"
-        self.open_image(str(write_sample(folder)), LoadingPlan.from_rows(sample_plan_rows()))
-        self.session.other_images.add(str(write_sample_stain(folder)))
-        self.show_toast(
-            "A made-up blot to practise on. Each step says what to check; Continue moves on."
-        )
+    def _new_blot(self) -> None:
+        """Show the start page, with a way back to the blot that is open."""
+        entry = self.session.membrane.image
+        self.start.picker.set_current(entry.title if entry is not None else None)
+        self.start.show_picker()
+        self.start.refresh()
+        self.pages.setCurrentIndex(0)
+
+    def set_assay(self, assay: Assay | None = None) -> None:
+        """Measure the membrane as `assay`; with none, ask from a menu under the bar's chip."""
+        assay = assay or self._pick_assay()
+        if assay is None:
+            return
+        if self.session.set_assay(assay):
+            self.show_toast(f"Measuring as {assay.name}: {assay.description}")
+        self.go_to(self.step.id)
+
+    def _pick_assay(self) -> Assay | None:
+        menu = BioMenu(self)
+        current = self.session.assay.id
+        for group, members in assays.by_group(assays.ASSAYS):
+            if menu.actions():
+                menu.addSeparator()
+            heading = menu.addAction(group.upper())
+            heading.setEnabled(False)
+            for assay in members:
+                action = menu.addAction(f"{assay.icon}  {assay.name}")
+                action.setData(assay.id)
+                action.setCheckable(True)
+                action.setChecked(assay.id == current)
+                action.setToolTip(assay.description)
+        menu.setToolTipsVisible(True)
+        chip = self.bar.assay
+        chosen = menu.exec(chip.mapToGlobal(chip.rect().bottomLeft()))
+        if chosen is None or not chosen.data() or chosen.data() == current:
+            return None
+        return assays.get(str(chosen.data()))
 
     # ── Reacting to the session ──────────────────────────────────────────
 
@@ -324,6 +347,7 @@ class WorkbenchPanel(PluginBase):
         self.guide.show_checklist(checklist(self.session, self.step.id))
         if self.step.id == StepId.EXPORT:
             self.guide.next.setText(f"{self._next_text()} →")
+        self.bar.show_assay(self.session.assay)
         states = self.progress.states(self.step)
         shown = shown_image(self.session)
         bars = self.progress.bars()
@@ -422,7 +446,7 @@ class WorkbenchPanel(PluginBase):
         self.progress.restore(state.steps_done)
         self.session.load(membrane)
         self._filename, self._metadata = filename, dict(metadata or {})
-        self.go_to(self.progress.first_open(self.step).id)
+        self.go_to(self.progress.first_open(self.step, self.steps).id)
 
     def _project_manager(self) -> Any:
         return getattr(self.window(), "project_manager", None)

@@ -73,7 +73,7 @@ class Progress:
             parts = [f"Turned {angle:+.1f}°" if angle else "Level"]
             if entry.crop:
                 parts.append("cropped")
-            return " · ".join(parts), False
+            return self._stain_status(" · ".join(parts))
         if group == 1:
             return (plural(len(m.lanes), "lane"), False) if len(m.lanes) else ("No lanes", True)
         if group == 2:
@@ -82,6 +82,20 @@ class Progress:
                 return f"{plural(len(unnamed), 'row')} to name", True
             return plural(len([t for t in m.targets if t.named]), "protein"), False
         return self._results_status()
+
+    def _stain_status(self, status: str) -> tuple[str, bool]:
+        """`status` with the assay's stain image's state (it needs the user until lined up)."""
+        m, assay = self.session.membrane, self.session.assay
+        stain = assay.stain
+        if stain is None or StepId.PLACE in assay.skips:
+            return status, False
+        word = stain.name.split()[0]
+        stains = [m.images[i] for i in m.others() if m.images[i].role == stain.role]
+        if not stains:
+            return f"{status} · no {word}", False
+        if stains[0].placement is None:
+            return f"{word} to line up", True
+        return f"{status} · {word} ✓", False
 
     def _results_status(self) -> tuple[str, bool]:
         m = self.session.membrane

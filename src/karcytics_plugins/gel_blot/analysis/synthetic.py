@@ -26,6 +26,8 @@ from pathlib import Path
 import numpy as np
 import tifffile
 from numpy.typing import NDArray
+from PIL import Image
+from skimage.transform import AffineTransform, warp
 
 #: A common prestained protein ladder's marker weights (kDa), heaviest first.
 DEFAULT_LADDER_KDA: tuple[float, ...] = (250, 150, 100, 75, 50, 37, 25, 20, 15, 10)
@@ -291,3 +293,54 @@ def write_sample_stain(folder: Path) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     spec = total_protein_spec(sample_spec(), sample_loading())
     return make_blot(spec).write_tiff(folder / "sample_ponceau.tif")
+
+
+#: The sample Ponceau photo: turned, smaller and off-centre on a grey bench, as a phone takes it.
+PHOTO_TURN_DEG = 4.0
+PHOTO_SCALE = 0.8
+PHOTO_OFFSET = (90.0, 70.0)  # where the blot's top-left corner lands (x, y)
+PHOTO_SHAPE = (440, 560)  # (height, width)
+_MEMBRANE_RGB = np.array([247.0, 238.0, 238.0])  # a rinsed membrane: nearly white, a little pink
+_PONCEAU_RGB = np.array([45.0, 205.0, 165.0])  # what full stain takes off each channel
+_BENCH_RGB = (176.0, 178.0, 182.0)
+_STAIN_GAIN = 2.5  # how deep the red gets per unit of stain
+
+
+def ponceau_photo_matrix() -> NDArray[np.float64]:
+    """The 2 × 3 affine taking a sample-blot pixel (x, y) to the same spot in the Ponceau photo."""
+    turn = math.radians(PHOTO_TURN_DEG)
+    c, s = PHOTO_SCALE * math.cos(turn), PHOTO_SCALE * math.sin(turn)
+    return np.array([[c, -s, PHOTO_OFFSET[0]], [s, c, PHOTO_OFFSET[1]]])
+
+
+def write_sample_ponceau_photo(folder: Path) -> Path:
+    """Write the sample blot's Ponceau stain as a colour photo, framed unlike the blot.
+
+    Red-pink bands on a pale membrane, lying turned on a grey bench, so it
+    has to be lined up by clicking matching points (``ponceau_photo_matrix``
+    is the truth to check against). The prestained ladder shows, as it does
+    on a real Ponceau: its bands are good points to click.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    stain = make_blot(
+        replace(
+            total_protein_spec(sample_spec(), sample_loading()),
+            dark_bands=False,
+            noise=0.0,
+            ladder_lane=0,
+        )
+    )
+    spec = stain.spec
+    amount = np.clip(stain.image / stain.full_scale - spec.background, 0.0, None) * _STAIN_GAIN
+    membrane = np.clip(_MEMBRANE_RGB - amount[..., None] * _PONCEAU_RGB, 0.0, 255.0)
+    forward = AffineTransform(matrix=np.vstack([ponceau_photo_matrix(), [0.0, 0.0, 1.0]]))
+    channels = [
+        warp(membrane[..., i], forward.inverse, output_shape=PHOTO_SHAPE, cval=_BENCH_RGB[i],
+             preserve_range=True, order=1)
+        for i in range(3)
+    ]  # fmt: skip
+    rng = np.random.default_rng(spec.seed)
+    photo = np.stack(channels, axis=-1) + rng.normal(0.0, 1.5, (*PHOTO_SHAPE, 3))
+    path = folder / "sample_ponceau_photo.png"
+    Image.fromarray(np.rint(np.clip(photo, 0, 255)).astype(np.uint8)).save(path)
+    return path

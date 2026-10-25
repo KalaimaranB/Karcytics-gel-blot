@@ -69,17 +69,34 @@ class LineUp(QObject):
         self.on_image = (x, y)
         self._pair_up()
 
+    def image_name(self) -> str:
+        """What the chosen image is called in this assay, mid-sentence ("Ponceau stain photo")."""
+        m = self.session.membrane
+        if not 0 <= self.index < len(m.images):
+            return "other image"
+        return self.session.assay.image_in_text(m.images[self.index].role)
+
+    def framed_alike(self) -> bool:
+        """Whether the chosen image has the blot's shape (taken without moving the membrane)."""
+        m, derive = self.session.membrane, self.session.derive
+        if not 0 <= self.index < len(m.images):
+            return False
+        own, blot = derive.image_at(m, self.index), derive.image(m)
+        return own is not None and blot is not None and own.shape == blot.shape
+
     @property
     def waiting_for(self) -> str:
         """What the next click should be, in words."""
+        pair = len(self.pairs) + 1
         if self.on_blot and not self.on_image:
-            return "Now click the same point in the other image"
+            return f"Pair {pair}: now click the same point on the {self.image_name()} (right)"
         if self.on_image and not self.on_blot:
-            return "Now click the same point on the blot"
+            return f"Pair {pair}: now click the same point on the blot (left)"
         needed = pairs_needed(self.stretch) - len(self.pairs)
         if needed > 0:
-            return f"Click a point you can find in both images ({needed} more pair{'s' if needed > 1 else ''} needed)"
-        return "Add more pairs to check the fit, or Blend to look"
+            more = f"{needed} more pair{'s' if needed > 1 else ''} to go"
+            return f"Pair {pair}: click a point on the blot (left) you can find in both · {more}"
+        return f"Lined up. Pair {pair} would check the fit; Blend on the blot to look"
 
     def _pair_up(self) -> None:
         if self.on_blot is not None and self.on_image is not None:

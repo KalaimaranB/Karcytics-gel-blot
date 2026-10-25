@@ -135,6 +135,39 @@ def nudged(placement: Placement, dx: float, dy: float) -> Placement:
     return replace(placement, matrix=(m[0], m[1], m[2], m[3], m[4], m[5]))
 
 
+#: Landmarks closer than this share of the blot's shorter side can't fix the turn well.
+CLOSE_SHARE = 0.25
+#: A photo turned more than this against the blot usually means a pair matches two different spots.
+MOST_TURN_DEG = 30.0
+
+
+def doubts(placement: Placement, blot_shape: tuple[int, ...]) -> list[str]:
+    """Why a landmark placement may be wrong even though it fits its pairs, in plain words.
+
+    Two pairs always fit exactly, so a fit alone proves nothing: points
+    clicked close together, or a pair joining two different spots (which
+    shows as a large turn), still fit.
+    """
+    if not placement.pairs:
+        return []
+    found = []
+    blot = np.array(placement.pairs)[:, 2:]
+    spread = float(np.max(np.hypot(*(blot[:, None, :] - blot[None, :, :]).transpose(2, 0, 1))))
+    if spread < CLOSE_SHARE * min(blot_shape[:2]):
+        found.append(
+            "The points on the blot are close together, so a small slip turns the whole photo. "
+            "Pick points far apart, like opposite corners."
+        )
+    if abs(placement.rotation) > MOST_TURN_DEG:
+        found.append(
+            f"The photo comes out turned {placement.rotation:+.0f}°, which usually means a pair "
+            "joins two different spots. Check each pair, or undo the last one."
+        )
+    if len(placement.pairs) == 2:  # noqa: PLR2004 - two pairs are the least a fit takes
+        found.append("Two pairs always fit exactly; a third pair shows whether they really match.")
+    return found
+
+
 def pairs_needed(stretch: bool) -> int:
     """How many landmark pairs a fit needs: two, or three to allow a stretch."""
     return _PAIRS_TO_SEE_A_MIRROR if stretch else 2

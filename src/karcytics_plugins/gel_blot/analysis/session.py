@@ -24,6 +24,8 @@ from karcytics_sdk.plugin.citations import MethodStep
 from karcytics_sdk.plugin.history import UndoHistory
 
 from .. import citations  # noqa: F401  (registers the citations the stages name)
+from . import assays
+from .assays import Assay
 from .commands import BandCommands, ImageCommands, LaneCommands, MembraneImages
 from .derive import REGISTRIES, Derivations, ImageLoader, method_of
 from .model.exposure import exposure_seconds
@@ -31,7 +33,7 @@ from .model.image import BlotImage, ImageEntry, Measured, auto_orientation
 from .model.membrane import Membrane, Normalization, StageChoice
 from .model.plan import LaneKind, LoadingPlan
 from .pipeline import FAMILY_STAGE, Stage
-from .qc import Issue, QCContext, Severity, run_checks
+from .qc import Issue, QCContext, run_checks
 from .quantify import BandTable, LaneTotals, LaneTrace
 from .results import ResultTable
 
@@ -99,11 +101,14 @@ class BlotSession:
         path: str | Path,
         plan: LoadingPlan | None = None,
         choices: dict[str, tuple[str, dict[str, Any]]] | None = None,
+        assay: Assay | None = None,
     ) -> None:
         """Start a new membrane from `path`: orient it, find lanes and bands. Clears undo.
 
         `plan` is the loading plan to start with; `choices` the user's
-        preferred method and parameters per family (their saved defaults).
+        preferred method and parameters per family (their saved defaults);
+        `assay` what is measured, which also picks the normalisation (none:
+        guessed from the images, normalised the default way).
         """
         path = str(path)
         self._derive.clear()
@@ -112,7 +117,11 @@ class BlotSession:
         assert image is not None  # the membrane has an image
         entry = replace(entry, orientation=auto_orientation(image, entry))
         start = Membrane(images=(entry,), plan=plan or LoadingPlan())
-        for family, (method, params) in (choices or {}).items():
+        choices = dict(choices or {})
+        if assay is not None:
+            start = replace(start, assay=assay.id)
+            choices["normalize"] = (assay.loading.value, {})
+        for family, (method, params) in choices.items():
             if family in REGISTRIES:
                 registry = REGISTRIES[family]
                 start = start.with_choice(
@@ -133,6 +142,13 @@ class BlotSession:
     def set_plan(self, plan: LoadingPlan, label: str = "Edit loading plan") -> bool:
         return self.commit(label, replace(self._membrane, plan=plan))
 
+    def set_assay(self, assay: Assay) -> bool:
+        """Measure the membrane as `assay`, normalised its way."""
+        m = replace(self._membrane, assay=assay.id)
+        if self.method("normalize")[0].id != assay.loading.value:
+            m = m.with_choice("normalize", StageChoice.of(assay.loading.value))
+        return self.commit(f"Measure as {assay.name}", m)
+
     def set_choice(self, family: str, method: str, params: dict[str, Any] | None = None) -> bool:
         """Use `method` with `params` for `family`, and find again what depends on it."""
         registry = REGISTRIES[family]
@@ -149,21 +165,17 @@ class BlotSession:
             "Change normalisation", replace(self._membrane, normalization=normalization)
         )
 
-    def use_loading_target(self, name: str) -> bool:
-        """Normalise by the target row `name` in each lane (a loading control)."""
+    def normalise_by(self, method: str, target: str = "") -> bool:
+        """Normalise with `method`: ``loading_target`` (the row `target` in each lane, a
+        loading control) or ``total_protein`` (the lined-up total-protein image's whole lanes).
+        """
         m = self._membrane
         choice = m.choice("normalize")
-        if choice is not None and choice.method != "loading_target":
-            m = m.with_choice("normalize", StageChoice.of("loading_target"))
-        m = replace(m, normalization=replace(m.normalization, loading_target=name))
+        if choice is None or choice.method != method:
+            m = m.with_choice("normalize", StageChoice.of(method))
+        if target:
+            m = replace(m, normalization=replace(m.normalization, loading_target=target))
         return self.commit("Change normalisation", m)
-
-    def use_total_protein(self) -> bool:
-        """Normalise by the whole lane of the lined-up total-protein image."""
-        return self.commit(
-            "Normalise to total protein",
-            self._membrane.with_choice("normalize", StageChoice.of("total_protein")),
-        )
 
     def apply_fix(self, fix: str) -> bool:
         """Run the command an issue or checklist item offers as its fix.
@@ -174,18 +186,22 @@ class BlotSession:
         kind, _, value = fix.partition(":")
         norm = self._membrane.normalization
         if kind == "loading" and value:
-            return self.use_loading_target(value)
+            return self.normalise_by("loading_target", value)
         if kind == "control" and value.isdigit():
             return self.set_normalization(replace(norm, control_lane=int(value)))
         fixes: dict[str, Callable[[], bool]] = {
             "find_lanes": self.lanes.find,
             "find_bands": self.bands.find,
             "auto_orient": self.images.auto_orient,
-            "total_protein": self.use_total_protein,
+            "total_protein": lambda: self.normalise_by("total_protein"),
         }
         return fixes[fix]() if fix in fixes else False
 
     # ── Reading ──────────────────────────────────────────────────────────
+
+    @property
+    def assay(self) -> Assay:
+        return assays.assay_of(self._membrane)
 
     def method(self, family: str) -> tuple[Any, dict[str, Any]]:
         """The method `family` uses and its parameters (defaults plus the user's)."""
@@ -261,20 +277,6 @@ class BlotSession:
 
     def issues(self) -> list[Issue]:
         return cast(list[Issue], self._memo("issues", lambda: run_checks(self.qc_context())))
-
-    def stage_state(self, stage: Stage) -> tuple[Severity | None, list[str], bool]:
-        """(worst issue, its messages, whether the stage has its output) for the stage rail."""
-        issues = [i for i in self.issues() if i.stage == stage]
-        worst = max((i.severity for i in issues), default=None)
-        m = self._membrane
-        done = {
-            Stage.IMAGES: m.image is not None,
-            Stage.LANES: bool(m.lanes.lanes),
-            Stage.BANDS: bool(m.bands),
-            Stage.NORMALIZE: bool(self.loading_label()),
-            Stage.COMPARE: False,
-        }[stage]
-        return worst, [i.message for i in issues], done
 
 
 def _changed_stages(old: Membrane, new: Membrane) -> set[Stage]:

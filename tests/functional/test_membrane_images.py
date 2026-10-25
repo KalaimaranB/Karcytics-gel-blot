@@ -122,7 +122,7 @@ def test_landmarks_line_up_a_turned_mirrored_photo(session, tmp_path):
 def test_an_unplaced_stain_is_never_used(session, tmp_path):
     session.other_images.add(str(_stain(tmp_path)[1]))
     session.other_images.clear_placement(1)
-    session.use_total_protein()
+    session.normalise_by("total_protein")
     assert session.lane_totals() is None and session.loading_label() == ""
     assert any("needs a total-protein image" in i.message for i in session.issues())
 
@@ -160,7 +160,7 @@ def test_a_saturated_stain_is_flagged(session, tmp_path):
         tmp_path / "hot.tif"
     )
     session.other_images.add(str(path))
-    session.use_total_protein()
+    session.normalise_by("total_protein")
     assert session.lane_totals().clipped
     assert any("stain is saturated" in i.message for i in session.issues())
 

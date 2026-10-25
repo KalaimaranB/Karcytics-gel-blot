@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...analysis.assays import Assay
 from ...analysis.model.membrane import Membrane
 from ...analysis.steps import GROUPS, STEPS, StepId, steps_in
 from .display import pixmap
@@ -132,31 +133,45 @@ class GroupCard(QFrame):
         self.status = QLabel("")
         self.status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.buttons: dict[StepId, StyledButton] = {}
+        self._skips: frozenset[StepId] | None = None
         top = QHBoxLayout()
         top.setSpacing(6)
         top.addWidget(self.number)
         top.addWidget(self.name)
         top.addStretch()
         top.addWidget(self.status)
-        subs = QGridLayout()
-        subs.setHorizontalSpacing(2)
-        subs.setVerticalSpacing(0)
-        subs.setColumnStretch(2, 1)
-        for i, step in enumerate(steps_in(group)):
+        self.subs = QGridLayout()
+        self.subs.setHorizontalSpacing(2)
+        self.subs.setVerticalSpacing(0)
+        self.subs.setColumnStretch(2, 1)
+        for step in steps_in(group):
             b = StyledButton(step.name)
             b.setToolTip(step.title)
             b.clicked.connect(lambda _=False, s=step.index: self.step_clicked.emit(s))
             self.buttons[step.id] = b
-            subs.addWidget(b, i // 2, i % 2, Qt.AlignmentFlag.AlignLeft)
+        self.show_steps(frozenset())
         text = QVBoxLayout()
         text.setSpacing(2)
         text.addLayout(top)
-        text.addLayout(subs)
+        text.addLayout(self.subs)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(6, 5, 8, 5)
         layout.setSpacing(9)
         layout.addWidget(self.thumb, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(text, 1)
+
+    def show_steps(self, skips: frozenset[StepId]) -> None:
+        """Lay out the stage's steps two to a row, leaving out those the assay `skips`."""
+        if skips == self._skips:
+            return
+        self._skips = skips
+        for b in self.buttons.values():
+            self.subs.removeWidget(b)
+        shown = [step_id for step_id in self.buttons if step_id not in skips]
+        for step_id, b in self.buttons.items():
+            b.setVisible(step_id in shown)
+        for i, step_id in enumerate(shown):
+            self.subs.addWidget(self.buttons[step_id], i // 2, i % 2, Qt.AlignmentFlag.AlignLeft)
 
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -216,6 +231,7 @@ class GroupCard(QFrame):
 
 class StepBar(QWidget):
     step_clicked = Signal(int)  # a step's index; -1 - g for "the first open step of stage g"
+    assay_requested = Signal()  # the assay chip was clicked
 
     def __init__(
         self, tools: list[tuple[str, str, Callable[[], object]]], parent: QWidget | None = None
@@ -223,9 +239,20 @@ class StepBar(QWidget):
         super().__init__(parent)
         self.setObjectName("GelBlotStepBar")
         self.cards = [GroupCard(g) for g in range(len(GROUPS))]
+        self.assay = StyledButton("")
+        self.assay.setToolTip("What you're measuring: click to switch")
+        self.assay.setAccessibleName("What you're measuring")
+        self.assay.set_look(
+            "QPushButton { text-align: left; padding: 4px 10px; font-size: 12px; font-weight: 600; "
+            "color: {FG_PRIMARY}; background: {BG_MEDIUM}; border: 1px solid {BORDER}; "
+            "border-radius: 8px; } QPushButton:hover { border-color: {ACCENT_PRIMARY}; }"
+        )
+        self.assay.setMaximumWidth(200)
+        self.assay.clicked.connect(self.assay_requested)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 6, 8, 6)
         layout.setSpacing(6)
+        layout.addWidget(self.assay)
         for card in self.cards:
             card.step_clicked.connect(self.step_clicked)
             layout.addWidget(card, 1)
@@ -251,3 +278,10 @@ class StepBar(QWidget):
             "QWidget#GelBlotStepBar { background: {BG_DARK}; border-bottom: 1px solid {BORDER}; }",
         )
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+
+    def show_assay(self, assay: Assay) -> None:
+        """Name `assay` on the chip and show only the steps it walks through."""
+        self.assay.setText(f"{assay.icon}  {assay.name.replace(' · ', chr(10))}  ▾")
+        self.assay.setToolTip(f"Measuring: {assay.name}. Click to switch.")
+        for card in self.cards:
+            card.show_steps(assay.skips)

@@ -8,11 +8,17 @@ import pytest
 from karcytics_sdk.plugin.io import PluginConfig
 
 from karcytics_plugins.gel_blot import get_panel_class
+from karcytics_plugins.gel_blot.analysis import assays
 from karcytics_plugins.gel_blot.analysis.model.bands import Target, TargetRole
 from karcytics_plugins.gel_blot.analysis.model.geometry import Rect
 from karcytics_plugins.gel_blot.analysis.model.image import ImageRole
 from karcytics_plugins.gel_blot.analysis.steps import BY_ID, STEPS, StepId
-from karcytics_plugins.gel_blot.analysis.synthetic import make_blot, mw_to_y, sample_spec
+from karcytics_plugins.gel_blot.analysis.synthetic import (
+    make_blot,
+    mw_to_y,
+    ponceau_photo_matrix,
+    sample_spec,
+)
 from karcytics_plugins.gel_blot.ui.workbench.bench.blot_canvas import Tool
 from karcytics_plugins.gel_blot.ui.workbench.guide.method_box import my_defaults
 from karcytics_plugins.gel_blot.ui.workbench.legacy import WizardPanel
@@ -50,11 +56,18 @@ def sample(panel):
 
 
 @pytest.fixture
-def named(sample):
-    session = sample.session
+def stain_free(panel):
+    """The sample as a stain-free western: its total-protein image lines itself up."""
+    panel.opener.open_sample(assays.WESTERN_STAIN_FREE.id)
+    return panel
+
+
+@pytest.fixture
+def named(stain_free):
+    session = stain_free.session
     session.bands.name_target(Target("p-AKT", *_window(60), 60))
     session.bands.name_target(Target("GAPDH", *_window(37), 37, TargetRole.LOADING))
-    return sample
+    return stain_free
 
 
 def _window(kda: float) -> tuple[int, int]:
@@ -76,7 +89,7 @@ def test_the_sample_opens_on_the_first_step_with_lanes_and_bands(sample):
 
 def test_opening_an_image_remembers_it(panel, tmp_path):
     path = make_blot(sample_spec()).write_tiff(tmp_path / "mine.tif")
-    panel.open_image(str(path))
+    panel.opener.open_image(str(path))
     assert str(path) in (PluginConfig("gel_blot").get("recent_images") or [])
 
 
@@ -164,28 +177,47 @@ def test_checklist_fixes_normalise_and_fill_the_strip(named):
     assert named.bench.panes[StepId.NORMALISE].table.rowCount() == 6
 
 
-def test_the_sample_comes_with_a_lined_up_stain(sample):
+def test_the_sample_is_a_ponceau_western_with_a_photo_to_line_up(sample):
     m = sample.session.membrane
+    assert sample.session.assay is assays.WESTERN_PONCEAU
     assert [e.role for e in m.images] == [ImageRole.SIGNAL, ImageRole.TOTAL_PROTEIN]
-    assert m.images[1].placement is not None
+    assert m.images[1].placement is None
+    assert sample.session.method("normalize")[0].id == "total_protein"
     assert sample.bench.image_list.rows.count() == 2
+    assert sample.progress.status(0) == ("Ponceau to line up", True)
 
 
-def test_clicking_pairs_on_both_images_lines_the_stain_up(sample):
+def test_the_stain_free_sample_lines_itself_up(stain_free):
+    m = stain_free.session.membrane
+    assert m.images[1].placement is not None
+    assert "Ponceau" not in stain_free.guide.sentence.text()
+    assert stain_free.progress.status(0)[0].endswith("Total-protein ✓")
+
+
+def test_clicking_pairs_on_the_blot_and_the_photo_lines_the_photo_up(sample):
     sample.go_to(StepId.PLACE)
-    sample.line_up.clear()
-    assert sample.session.membrane.images[1].placement is None
+    controls = sample.controls[StepId.PLACE]
+    assert controls.points.isVisibleTo(controls) and not controls.framing.isVisibleTo(controls)
     canvas, other = sample.bench.canvas, sample.bench.place.canvas
     assert canvas.tool == Tool.POINT
-    for x, y in ((60, 60), (380, 300), (200, 150)):
+    to_photo = ponceau_photo_matrix()
+    for x, y in ((25, 25), (400, 330), (400, 30)):
         canvas.point_clicked.emit(x, y)
-        other.point_clicked.emit(x + 2, y)
+        assert "same point on the Ponceau stain photo" in controls.waiting.text()
+        other.point_clicked.emit(*(to_photo @ (x, y, 1.0)))
     placement = sample.session.membrane.images[1].placement
     assert placement is not None and len(placement.pairs) == 3
-    assert placement.shift == pytest.approx((-2, 0), abs=0.01)
+    assert placement.residual < 0.1 and not placement.mirrored
+    assert placement.scale == pytest.approx(1 / 0.8, rel=1e-3)
     assert sample.bench.place.pairs.rowCount() == 3
-    sample.controls[StepId.PLACE].blend.click()
+    assert sample.progress.status(0)[0].endswith("Ponceau ✓")
+    controls.blend.click()
     assert sample.line_up.blend
+
+
+def test_a_not_lined_up_image_has_a_line_up_button(sample):
+    sample.bench.image_list.line_up_requested.emit(1)
+    assert sample.step.id == StepId.PLACE and sample.line_up.index == 1
 
 
 def test_normalise_offers_the_stain(named):
@@ -245,7 +277,7 @@ def test_saved_defaults_apply_to_the_next_blot(sample, tmp_path):
     box.form.set_display_values({"min_snr": 7.0})
     box.btn_save.click()
     assert my_defaults()["bands"]["params"]["min_snr"] == 7.0
-    sample.open_image(str(make_blot(sample_spec()).write_tiff(tmp_path / "next.tif")))
+    sample.opener.open_image(str(make_blot(sample_spec()).write_tiff(tmp_path / "next.tif")))
     assert sample.session.method("bands")[1]["min_snr"] == 7.0
 
 
@@ -300,3 +332,69 @@ def test_the_preference_picks_the_panel():
     assert get_panel_class() is WizardPanel
     set_workbench_enabled(True)
     assert get_panel_class() is WorkbenchPanel
+
+
+# ── Assays ───────────────────────────────────────────────────────────────
+
+
+def test_picking_an_assay_shows_its_images_to_bring(panel):
+    panel.start.picker.cards[assays.WESTERN_PONCEAU.id].clicked.emit(assays.WESTERN_PONCEAU.id)
+    setup = panel.start.setup
+    assert panel.start.pages.currentWidget() is setup
+    assert [c.slot.name for c in setup.slots] == ["Blot", "Ponceau stain photo"]
+    assert not setup.btn_start.isEnabled()
+    assert "Line up" in setup.legend_lines[0][1].text()
+
+
+def test_a_coming_assay_cannot_be_picked(panel):
+    card = panel.start.picker.cards["dot_blot"]
+    assert not card.available
+
+
+def test_starting_opens_the_blot_and_adds_the_stain(panel, tmp_path):
+    blot = make_blot(sample_spec()).write_tiff(tmp_path / "blot.tif")
+    stain = make_blot(sample_spec()).write_tiff(tmp_path / "stain.tif")
+    panel.start.choose_assay(assays.WESTERN_STAIN_FREE.id)
+    panel.start.setup.set_path(0, str(blot))
+    panel.start.setup.set_path(1, str(stain))
+    panel.start.setup.btn_start.click()
+    m = panel.session.membrane
+    assert m.assay == assays.WESTERN_STAIN_FREE.id
+    assert [e.role for e in m.images] == [ImageRole.SIGNAL, ImageRole.TOTAL_PROTEIN]
+    assert PluginConfig("gel_blot").get("last_assay") == assays.WESTERN_STAIN_FREE.id
+
+
+def test_a_single_image_assay_has_no_line_up_step(panel):
+    panel.opener.open_sample(assays.WESTERN_HOUSEKEEPING.id)
+    assert StepId.PLACE not in [s.id for s in panel.steps]
+    assert not panel.bar.cards[0].buttons[StepId.PLACE].isVisibleTo(panel.bar)
+    panel.go_to(StepId.CROP)
+    assert panel.guide.next.text().startswith("Cropped · Find lanes")
+    panel.continue_()
+    assert panel.step.id == StepId.LANES
+    assert f"OF {len(STEPS) - 1}" in panel.guide.kicker.text()
+    assert panel.session.method("normalize")[0].id == "loading_target"
+
+
+def test_switching_the_assay_changes_the_normalisation_and_the_words(sample):
+    sample.set_assay(assays.WESTERN_HOUSEKEEPING)
+    assert sample.session.method("normalize")[0].id == "loading_target"
+    sample.go_to(StepId.PROTEINS)
+    assert "housekeeping" in sample.guide.sentence.text()
+    sample.session.undo()
+    assert sample.session.assay is assays.WESTERN_PONCEAU
+
+
+def test_the_guide_shows_the_assay_tip(sample):
+    sample.go_to(StepId.PLACE)
+    assert sample.guide.tip.isVisibleTo(sample.guide) and "far apart" in sample.guide.tip.text()
+    sample.go_to(StepId.LANES)
+    assert not sample.guide.tip.isVisibleTo(sample.guide)
+
+
+def test_starting_another_blot_offers_the_way_back(sample):
+    sample.bar.tools["＋"].click()
+    assert sample.pages.currentWidget() is sample.start
+    assert sample.start.picker.btn_resume.isVisibleTo(sample.start)
+    sample.start.picker.btn_resume.click()
+    assert sample.pages.currentIndex() == 1

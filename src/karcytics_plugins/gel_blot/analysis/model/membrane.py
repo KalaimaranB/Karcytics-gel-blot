@@ -54,6 +54,7 @@ class Membrane:
     targets: tuple[Target, ...] = ()
     choices: tuple[tuple[str, StageChoice], ...] = ()
     normalization: Normalization = field(default_factory=Normalization)
+    assay: str = ""  # what is being measured (``analysis.assays``); "" for a workflow from before
 
     @property
     def image(self) -> ImageEntry | None:
@@ -114,6 +115,7 @@ class Membrane:
                 "loading_target": self.normalization.loading_target,
                 "control_lane": self.normalization.control_lane,
             },
+            "assay": self.assay,
         }
 
     @classmethod
@@ -135,4 +137,5 @@ class Membrane:
             normalization=Normalization(
                 str(norm.get("loading_target", "")), norm.get("control_lane")
             ),
+            assay=str(data.get("assay", "")),
         )

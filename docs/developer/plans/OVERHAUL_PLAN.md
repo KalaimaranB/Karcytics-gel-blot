@@ -453,8 +453,9 @@ Every checkpoint ends with:
 - [ ] 8.3 Report bundle: tables, figure, supplement, statistics with the methods text, BibTeX, SHA-256 of every raw image, every parameter, and the open QC issues.
 
 ### Phase 9: assays
-- [ ] 9.1 `AssayPreset` framework (data only) and assay choice on the start page, remembered per project.
-- [ ] 9.2 Total-protein stain and fluorescent multiplex presets.
+- [x] 9.1 `AssayPreset` framework (data only) and assay choice on the start page, remembered per project.
+  **Done early (user request, 2026-10-24):** `analysis/assays.py` (`Assay`, `ImageSlot`, `Loading`, `Framing`): Western · Ponceau S, Western · stain-free, Western · housekeeping protein, Protein gel, with 9.2–9.5 shown as coming. An assay names its images (one start-page slot each), picks the normaliser, skips steps it doesn't need (single-image assays have no *Line up*), and has its own sentence and tip per step. `Membrane.assay` is saved; older workflows get one from their images (`assay_of`). Start page: a picker, then the assay's images page. Workbench: an assay chip in the step bar switches it; the image list shows missing images with their own Add button and a *Line up →* button. The sample opens as a Ponceau western with a phone-style Ponceau photo (`write_sample_ponceau_photo`, turned 4°, 0.8×) to practise lining up; lined up, it gives each lane's true loading to 1 %. Landmark fits now say why they may be wrong (`placement.doubts`: points close together, a large turn, only two pairs).
+- [ ] 9.2 Total-protein stain and fluorescent multiplex presets. (Total-protein presets done with 9.1; multiplex waits for 4.6.)
 - [ ] 9.3 DNA/RNA gels: bp/nt ladders, mass-ladder quantification, 28S:18S ratio.
 - [ ] 9.4 Dot/slot blots: `GridGeometry`, with a grid plan editor in place of the lane header.
 - [ ] 9.5 EMSA (bound ÷ (bound + free)) and zymography (negative bands).
@@ -521,3 +522,4 @@ Every checkpoint ends with:
 - 2026-10-24 (Phase 4): same-framed images are lined up sideways only (lanes) plus a nudge; phase correlation between a blot and its stain followed the bands, not the membrane.
 - 2026-10-24 (Phase 4): a stain's background is estimated per row: Ponceau backgrounds drift down the membrane, and a constant baseline pulled every lane's factor toward 1.
 - 2026-10-23: the chemi image's third lane is the ladder after all (the user corrected an earlier message). From the course protocol: target phospho-ERK1/2, J774A.1 ± LPS, ChemiDoc MP, Kaleidoscope ladder. The Kaleidoscope becomes the first ladder preset (6.1), with its values and colours checked against Bio-Rad's own document.
+- 2026-10-24: assays (9.1) brought forward at the user's request, to make two-image Ponceau work followable. Lining up by hand still confused the user on their real images; a guided line-up comes next.

@@ -58,9 +58,9 @@ class NormaliseControls(StepControls):
             return
         choice = self.loading.currentData() or ""
         if choice == _TOTAL_PROTEIN:
-            self.session.use_total_protein()
+            self.session.normalise_by("total_protein")
         else:
-            self.session.use_loading_target(choice)
+            self.session.normalise_by("loading_target", choice)
 
     def _set_control(self) -> None:
         if self.syncing:

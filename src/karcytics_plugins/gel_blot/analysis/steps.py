@@ -221,22 +221,24 @@ def _place(s: BlotSession) -> list[Item]:
     items = []
     for i in others:
         entry = m.images[i]
+        name = s.assay.image_name(entry.role)
         placement = entry.placement
         if placement is None:
-            items.append(Item(Mark.WARN, f"{entry.title} isn't lined up yet"))
+            items.append(Item(Mark.WARN, f"{name} isn't lined up yet, so it isn't used"))
         elif placement.pairs:
             items.append(
                 Item(
                     Mark.OK,
-                    f"{entry.title}: {len(placement.pairs)} landmark pairs, "
-                    f"within {placement.residual:.1f} px{', mirrored' if placement.mirrored else ''}",
+                    f"{name}: {len(placement.pairs)} matching pairs"
+                    + (f", within {placement.residual:.1f} px" if len(placement.pairs) > 2 else "")
+                    + (", mirrored" if placement.mirrored else ""),
                 )
             )
         else:
             dx, dy = placement.shift
             moved = f", moved {dx:+.1f}, {dy:+.1f} px" if abs(dx) + abs(dy) >= 0.1 else ""
-            items.append(Item(Mark.OK, f"{entry.title}: same framing{moved}"))
-    return items + [i for i in _issues(s, qc.unplaced_images) if "within" in i.text]
+            items.append(Item(Mark.OK, f"{name}: same framing{moved}"))
+    return items + [i for i in _issues(s, qc.unplaced_images) if "isn't lined up" not in i.text]
 
 
 def _lanes(s: BlotSession) -> list[Item]:
