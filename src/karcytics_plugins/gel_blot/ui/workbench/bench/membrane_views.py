@@ -19,10 +19,12 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QGridLayout, QLabel, QVBoxLayout, QWidget
 
 from ....analysis.assays import ImageSlot
+from ....analysis.model.geometry import Rect
 from ....analysis.model.image import ImageEntry, ImageRole
+from ....analysis.model.placement import PlaceMethod
 from ....analysis.session import BlotSession
 from ..display import fitted_pixmap, other_image, shown_image
-from ..line_up import LineUp
+from ..line_up import LineUp, Mode
 from ..widgets import (
     Card,
     Facts,
@@ -48,6 +50,8 @@ def placement_words(entry: ImageEntry) -> str:
     if p.pairs:
         fit = f" · ±{p.residual:.1f} px" if len(p.pairs) > 2 else ""
         return f"lined up · {len(p.pairs)} pairs{fit}"
+    if p.box is not None:
+        return "lined up · outlined on the photo"
     return "lined up · same framing"
 
 
@@ -198,7 +202,10 @@ class ImageList(QWidget):
 
 
 class PlacePane(Pane):
-    """The other image beside the blot, its landmarks, and how well it fits."""
+    """The other image beside the blot: the box around its lanes (or its landmarks), and the fit.
+
+    Pointing at either image marks the same spot on the other once it is lined up.
+    """
 
     def __init__(
         self,
@@ -216,9 +223,12 @@ class PlacePane(Pane):
         self.picker.currentIndexChanged.connect(self._picked)
         self.body.addWidget(self.picker)
         self.canvas = BlotCanvas()
-        self.canvas.set_tool(Tool.POINT)
+        self.canvas.set_tool(Tool.CROP)
         self.canvas.setMinimumHeight(240)
         self.canvas.point_clicked.connect(line_up.click_image)
+        self.canvas.rect_drawn.connect(self._boxed)
+        self.canvas.hovered.connect(self._hovered)
+        self.canvas.pointer_left.connect(self.pointer.clear)
         self.body.addWidget(self.canvas, 1)
         self.empty = Placeholder(
             "Only one image",
@@ -230,6 +240,22 @@ class PlacePane(Pane):
         self.facts = Facts()
         self.body.addWidget(self.facts)
         self._shown: tuple = ()
+
+    def _boxed(self, _tool: object, rect: Rect) -> None:
+        self.line_up.outline((rect.x, rect.y, rect.width, rect.height))
+
+    def _hovered(self, x: float, y: float) -> None:
+        """Point at the same spot on the blot (once the image is lined up)."""
+        spot = self.line_up.to_blot(x, y)
+        if spot is not None:
+            self.pointer.point(*spot)
+
+    def show_pointer(self) -> None:
+        """The blot's pointed spot, on this image."""
+        x, y = self.pointer.x, self.pointer.y
+        spot = self.line_up.to_image(x, y) if x is not None and y is not None else None
+        x, y = spot if spot is not None else (None, None)
+        self.canvas.show_pointer(x, y, None)
 
     def _picked(self) -> None:
         index = self.picker.currentData()
@@ -254,11 +280,15 @@ class PlacePane(Pane):
         entry = m.images[index]
         name = self.session.assay.image_name(entry.role)
         self.header.title.setText(f"{name}  ·  {entry.title}")
+        outline = line_up.mode == Mode.OUTLINE
         self.header.set_note(
-            "Click the same points as on the blot"
-            if entry.placement is None or entry.placement.pairs
-            else "Lined itself up: same framing as the blot"
+            "Lined itself up: same framing as the blot"
+            if entry.placement is not None and entry.placement.method == PlaceMethod.FRAMING
+            else "Drag a box around the same lanes as on the blot"
+            if outline
+            else "Click the same points as on the blot"
         )
+        self.canvas.set_tool(Tool.CROP if outline else Tool.POINT)
         key = (index, entry.path, entry.channel, entry.orientation)
         measured = self.session.derive.measured_at(m, index)
         if key != self._shown and measured is not None:
@@ -267,7 +297,9 @@ class PlacePane(Pane):
                 self.canvas.show_image(shown, measured.saturated, keep_view=False)
             self._shown = key
         waiting = line_up.on_image is not None and line_up.on_blot is None
-        self.canvas.show_points(line_up.image_points(), pending=waiting)
+        self.canvas.show_points([] if outline else line_up.image_points(), pending=waiting)
+        box = line_up.outlined_box() if outline else None
+        self.canvas.show_target(box, "the same lanes" if box else "")
         self._show_fit(entry)
 
     def _show_fit(self, entry: ImageEntry) -> None:
@@ -278,18 +310,16 @@ class PlacePane(Pane):
              f"{errors[i]:.1f} px" if i < len(errors) else "–"]
             for i, p in enumerate(self.line_up.pairs)
         ]  # fmt: skip
-        self.pairs.setVisible(bool(rows))
+        self.pairs.setVisible(bool(rows) and self.line_up.mode == Mode.POINTS)
         fill_table(self.pairs, rows, most=160)
         if placement is None:
             self.facts.set_facts([("Status", "not lined up: not used yet")])
             return
-        facts = [("Status", placement_words(entry)), ("Method", placement.method.label)]
+        facts = [("Status", placement_words(entry)), ("How", placement.method.label)]
         if placement.pairs:
             facts += [
                 ("Turn", f"{placement.rotation + 0.0:+.2f}°"),
                 ("Scale", f"{placement.scale:.3f}×"),
                 ("Mirrored", "yes" if placement.mirrored else "no"),
             ]
-        dx, dy = placement.shift
-        facts.append(("Shift", f"{dx:+.1f}, {dy:+.1f} px"))
         self.facts.set_facts(facts)

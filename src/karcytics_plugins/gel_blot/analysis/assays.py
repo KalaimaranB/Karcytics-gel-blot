@@ -45,6 +45,7 @@ class ImageSlot:
     framing: Framing = Framing.SAME
     optional: bool = False
     called: str = ""  # its name inside a sentence, when that isn't just the name in lower case
+    channel: str = ""  # the colour channel that shows it best, for a colour photo ("" to pick)
 
     @property
     def in_text(self) -> str:
@@ -101,9 +102,8 @@ _BLOT = ImageSlot(
 )
 
 _LINE_UP_BY_HAND = (
-    "Your Ponceau photo was taken on its own, so it is framed differently from the blot. "
-    "Click a point on the blot, then the same point on the photo: a membrane corner, a cut "
-    "notch, a ladder band. Two pairs line it up; a third shows how well it fits."
+    "Your Ponceau photo was taken on its own, so it is framed differently from the blot. Show "
+    "Gel & Blot where the blot's lanes are on it: the same lanes, in the same order."
 )
 
 WESTERN_PONCEAU = Assay(
@@ -123,6 +123,9 @@ WESTERN_PONCEAU = Assay(
             Framing.PHOTO,
             optional=True,
             called="Ponceau stain photo",
+            # Ponceau S is red because it absorbs green light: the green channel shows it. The
+            # channel with the most contrast is often red, where the blue ladder is all it shows.
+            channel="1",
         ),
     ),
     loading=Loading.TOTAL_PROTEIN,
@@ -140,8 +143,8 @@ WESTERN_PONCEAU = Assay(
     tips={
         StepId.IMAGE: "Measure the chemi image, not the Ponceau: the stain only says how much "
         "protein is in each lane.",
-        StepId.PLACE: "Pick points far apart, like opposite corners: the further apart, the "
-        "better the fit. Blend on the blot to check the lanes overlap.",
+        StepId.PLACE: "The ladder is the easiest guide: it shows in both images. Turn the "
+        "photo until it is on the same side as on the blot.",
         StepId.NORMALISE: "The chart shows each lane's Ponceau total. A lane far from the rest "
         "was loaded unevenly, which is exactly what this corrects.",
     },

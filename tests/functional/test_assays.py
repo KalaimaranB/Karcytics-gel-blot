@@ -80,13 +80,18 @@ def test_the_lined_up_sample_photo_gives_each_lane_its_true_loading(blot, tmp_pa
     np.testing.assert_allclose(lanes / lanes.mean(), sample_loading()[1:], atol=0.01)
 
 
-def test_pairs_that_join_different_spots_are_doubted(blot, tmp_path):
-    """The user's case: two points along one band on the blot, two points down the photo."""
+def test_landmark_fits_that_only_look_right_are_doubted(blot, tmp_path):
     session = BlotSession()
     session.open_image(blot, assay=assays.WESTERN_PONCEAU)
     session.other_images.add(str(write_sample_ponceau_photo(tmp_path)))
-    session.other_images.place(1, ((274, 715, 429, 249), (270, 768, 381, 249)))
-    messages = [i.message for i in session.issues()]
-    assert any("close together" in m for m in messages)
-    assert any("turned" in m for m in messages)
-    assert any("Two pairs always fit" in m for m in messages)
+
+    def doubts(pairs):
+        session.other_images.place(1, pairs)
+        return " ".join(i.message for i in session.issues())
+
+    # The user's pairs: close together on the blot, but a quarter turn is a fair answer.
+    said = doubts(((274, 715, 429, 249), (270, 768, 381, 249)))
+    assert "close together" in said and "turned" not in said and "Two pairs always fit" in said
+    # A pair joining two different spots: far apart, but the photo comes out turned 45°.
+    said = doubts(((100, 100, 20, 20), (400, 100, 230, 230)))
+    assert "turned +45°" in said and "close together" not in said

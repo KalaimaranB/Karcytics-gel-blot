@@ -73,8 +73,8 @@ STEPS: tuple[Step, ...] = (
          Stage.IMAGES, "Drag on the image to draw the frame · Shift + drag over dust to exclude it"),
     Step(StepId.PLACE, 0, "Line up", "Line up the other images",
          "A stain or ladder photo is used only once it sits exactly on the blot. Same-framed images "
-         "line up by themselves; for others, click the same point in both, at least twice.",
-         Stage.IMAGES, "Click a point on the blot, then the same point in the other image · Blend to check"),
+         "line up by themselves; for a photo, turn it to match and box the same lanes.",
+         Stage.IMAGES, "Drag a box on the photo around the lanes the dashed box marks on the blot"),
     Step(StepId.LANES, 1, "Find lanes", "Check the lanes",
          "Each lane should sit inside one blue frame. Drag an edge to fix it; right-click to split or merge.",
          Stage.LANES, "Drag a lane edge · right-click to split, merge or add a gap · click a lane to select it"),
@@ -234,6 +234,8 @@ def _place(s: BlotSession) -> list[Item]:
                     + (", mirrored" if placement.mirrored else ""),
                 )
             )
+        elif placement.box is not None:
+            items.append(Item(Mark.OK, f"{name}: outlined on the photo"))
         else:
             dx, dy = placement.shift
             moved = f", moved {dx:+.1f}, {dy:+.1f} px" if abs(dx) + abs(dy) >= 0.1 else ""

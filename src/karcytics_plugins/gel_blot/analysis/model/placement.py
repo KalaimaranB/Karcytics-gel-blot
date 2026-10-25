@@ -9,6 +9,10 @@ frame. Three ways to find it:
 * **Same framing** (the imager took both without moving the membrane):
   the other image follows the measured image's orientation, plus any small
   sideways shift the lanes show (and any nudge the user adds).
+* **Outline**: the photo turned to match (quarter turns and flips are its
+  orientation), then a box drawn on it around the area the blot shows: the
+  box is stretched onto the blot's crop. The lanes then snap it into place
+  sideways (``snap_to_lanes``): a blot and its stain share only the lanes.
 * **Landmarks**: the same points clicked in both images (ladder bands, a
   cut corner). Two pairs give a similarity (turn, scale, shift); three or
   more also tell whether the image is mirrored, and can allow a stretch.
@@ -17,16 +21,20 @@ frame. Three ways to find it:
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.ndimage import gaussian_filter1d
 from skimage.transform import AffineTransform, SimilarityTransform, warp
 
 #: (x, y) in the other image, then (x, y) on the membrane.
 Pair = tuple[float, float, float, float]
+#: (x, y, width, height) in pixels.
+Box = tuple[float, float, float, float]
 
 #: A landmark fit this far off (RMS, membrane pixels) is worth a second look.
 LOOSE_FIT_PX = 3.0
@@ -39,11 +47,16 @@ _PAIRS_TO_SEE_A_MIRROR = 3
 
 class PlaceMethod(StrEnum):
     FRAMING = "framing"  # same framing as the measured image, plus a shift
+    OUTLINE = "outline"  # a box on the other image around the area the blot shows
     LANDMARKS = "landmarks"
 
     @property
     def label(self) -> str:
-        return {"framing": "same framing", "landmarks": "landmarks"}[self.value]
+        return {
+            "framing": "same framing",
+            "outline": "outlined on the photo",
+            "landmarks": "matching points",
+        }[self.value]
 
 
 @dataclass(frozen=True)
@@ -54,6 +67,7 @@ class Placement:
     method: PlaceMethod = PlaceMethod.FRAMING
     pairs: tuple[Pair, ...] = ()
     stretch: bool = False  # landmarks: an affine fit instead of a similarity
+    box: Box | None = None  # outline: the box drawn on the other image (its oriented pixels)
 
     @property
     def array(self) -> NDArray[np.float64]:
@@ -83,6 +97,12 @@ class Placement:
         pts = np.asarray(points, dtype=np.float64).reshape(-1, 2)
         return pts @ self.array[:2, :2].T + self.array[:2, 2]
 
+    def unmap(self, points: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Membrane (x, y) points, one per row, in the other image."""
+        pts = np.asarray(points, dtype=np.float64).reshape(-1, 2)
+        inverse = np.linalg.inv(self.array)
+        return pts @ inverse[:2, :2].T + inverse[:2, 2]
+
     def errors(self) -> list[float]:
         """How far each landmark pair lands from where it was clicked, in membrane pixels."""
         if not self.pairs:
@@ -102,6 +122,7 @@ class Placement:
             "method": self.method.value,
             "pairs": [list(p) for p in self.pairs],
             "stretch": self.stretch,
+            "box": list(self.box) if self.box else None,
         }
 
     @classmethod
@@ -114,7 +135,15 @@ class Placement:
                 (float(p[0]), float(p[1]), float(p[2]), float(p[3])) for p in data.get("pairs", [])
             ),
             stretch=bool(data.get("stretch", False)),
+            box=_box(data.get("box")),
         )
+
+
+def _box(values: Any) -> Box | None:
+    if not values:
+        return None
+    x, y, w, h = (float(v) for v in values)
+    return (x, y, w, h)
 
 
 def _placement(params: NDArray[np.float64], **fields: Any) -> Placement:
@@ -137,8 +166,9 @@ def nudged(placement: Placement, dx: float, dy: float) -> Placement:
 
 #: Landmarks closer than this share of the blot's shorter side can't fix the turn well.
 CLOSE_SHARE = 0.25
-#: A photo turned more than this against the blot usually means a pair matches two different spots.
-MOST_TURN_DEG = 30.0
+#: A fit this far from a quarter turn usually means a pair joins two different spots
+#: (a photo can lie at any quarter turn, but rarely much in between).
+MOST_TURN_DEG = 20.0
 
 
 def doubts(placement: Placement, blot_shape: tuple[int, ...]) -> list[str]:
@@ -158,7 +188,8 @@ def doubts(placement: Placement, blot_shape: tuple[int, ...]) -> list[str]:
             "The points on the blot are close together, so a small slip turns the whole photo. "
             "Pick points far apart, like opposite corners."
         )
-    if abs(placement.rotation) > MOST_TURN_DEG:
+    off_quarter = abs((placement.rotation + 45.0) % 90.0 - 45.0)
+    if off_quarter > MOST_TURN_DEG:
         found.append(
             f"The photo comes out turned {placement.rotation:+.0f}°, which usually means a pair "
             "joins two different spots. Check each pair, or undo the last one."
@@ -251,3 +282,133 @@ def warp_onto(
         cval=np.nan,
         preserve_range=True,
     )
+
+
+# ── Outline, then snap to the lanes ──────────────────────────────────────
+
+#: Snapping looks for a sideways stretch and shift up to this share of the outlined width.
+SNAP_REACH = 0.08
+_SNAP_SCALE_STEP = 0.004
+_SNAP_GAIN = 0.02  # snapping is kept only when it matches the lanes this much better
+_SNAP_LEAST = 0.3  # and the lanes then match at least this well (a correlation)
+_SQUASH = 1.5  # profile values beyond this many spreads count about the same
+
+
+def outlined(box: Box, target: Box) -> Placement:
+    """The placement stretching `box` (on the other image) onto `target` (on the membrane)."""
+    bx, by, bw, bh = box
+    tx, ty, tw, th = target
+    sx, sy = tw / max(bw, 1e-6), th / max(bh, 1e-6)
+    return Placement(
+        matrix=(sx, 0.0, tx - sx * bx, 0.0, sy, ty - sy * by),
+        method=PlaceMethod.OUTLINE,
+        stretch=True,
+        box=box,
+    )
+
+
+def lane_profile(
+    signal: NDArray[np.float64], region: Box, across: bool = False
+) -> NDArray[np.float64]:
+    """`signal` inside `region` averaged down each column (or, `across`, along each row).
+
+    Each row's (column's) own background is taken off first and slow trends
+    after, then the profile is squashed so a strong lane or band (the
+    ladder) counts no more than a faint one: what matters is where they are.
+    """
+    x, y, w, h = (int(round(v)) for v in region)
+    part = signal[max(0, y) : y + h, max(0, x) : x + w]
+    if across:
+        part = part.T
+    if part.size == 0 or not np.isfinite(part).any():
+        return np.full(max(part.shape[1] if part.ndim == 2 else 1, 1), np.nan)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN rows or columns
+        part = part - np.nanpercentile(part, 10, axis=1, keepdims=True)
+        columns = np.nanmean(part, axis=0)
+    known = np.isfinite(columns)
+    if known.sum() < 3:  # noqa: PLR2004 - nothing to compare
+        return np.full(len(columns), np.nan)
+    filled = np.where(known, columns, np.nanmean(columns))
+    flat = filled - gaussian_filter1d(filled, max(len(filled) / 8, 1.0))
+    centre = float(np.median(flat[known]))
+    spread = 1.4826 * float(np.median(np.abs(flat[known] - centre))) or 1.0
+    return np.where(known, np.tanh((flat - centre) / (_SQUASH * spread)), np.nan)
+
+
+def _match(a: NDArray[np.float64], b: NDArray[np.float64]) -> float:
+    both = np.isfinite(a) & np.isfinite(b)
+    if both.sum() < 3:  # noqa: PLR2004 - a correlation needs a few points
+        return -1.0
+    return float(np.corrcoef(a[both], b[both])[0, 1])
+
+
+def _best_stretch(ref: NDArray[np.float64], own: NDArray[np.float64]) -> tuple[float, float, float]:
+    """(how well, stretch, shift) that lays `own` best on `ref`, about their middle."""
+    before = _match(ref, own)
+    known = np.isfinite(own)
+    if known.sum() < 3:  # noqa: PLR2004 - nothing to move
+        return before, 1.0, 0.0
+    size = len(own)
+    xs = np.arange(size, dtype=np.float64)
+    centre = (size - 1) / 2
+    reach = max(2, int(size * SNAP_REACH))
+    best = (before, 1.0, 0.0)
+    for stretch in np.arange(1 - SNAP_REACH, 1 + SNAP_REACH + 1e-9, _SNAP_SCALE_STEP):
+        for move in range(-reach, reach + 1):
+            source = centre + (xs - centre - move) / stretch  # where each value comes from
+            moved = np.interp(source, xs[known], own[known], left=np.nan, right=np.nan)
+            found = _match(ref, moved)
+            if found > best[0]:
+                best = (found, float(stretch), float(move))
+    if best[0] < max(before + _SNAP_GAIN, _SNAP_LEAST):
+        return before, 1.0, 0.0
+    return best
+
+
+def _moved(
+    placement: Placement, axis: int, start: float, size: int, stretch: float, shift: float
+) -> Placement:
+    """`placement` stretched about the middle of [start, start + size) along `axis` and shifted."""
+    middle = start + (size - 1) / 2
+    snap = np.eye(3)
+    snap[axis, axis] = stretch
+    snap[axis, 2] = (1 - stretch) * middle + shift
+    m = (snap @ placement.array)[:2].ravel()
+    return replace(placement, matrix=(m[0], m[1], m[2], m[3], m[4], m[5]))
+
+
+def snap_to_lanes(
+    reference: NDArray[np.float64],
+    placed: NDArray[np.float64],
+    region: Box,
+    placement: Placement,
+    lanes: tuple[tuple[float, float], ...] = (),
+) -> tuple[Placement, float]:
+    """`placement` moved so the lanes of `placed` lie on `reference`'s, sideways and up and down.
+
+    `placed` is the other image already laid on the membrane by `placement`;
+    `region` (membrane pixels) is the part compared. A blot and its stain
+    show different bands but the same lanes, so sideways the column profiles
+    are matched. Up and down, the one lane that looks most alike in both
+    (the prestained ladder shows on both) is matched along its rows: each of
+    `lanes` (left, right) is tried. Each axis moves by up to ``SNAP_REACH``,
+    and only when it clearly matches better. Returns the placement and how
+    well the lanes match sideways (a correlation).
+    """
+    x, y, w, h = region
+    score, stretch, shift = _best_stretch(
+        lane_profile(reference, region), lane_profile(placed, region)
+    )
+    placement = _moved(placement, 0, x, int(round(w)), stretch, shift)
+    rows = [
+        _best_stretch(
+            lane_profile(reference, (left, y, right - left, h), across=True),
+            lane_profile(placed, (left - shift, y, right - left, h), across=True),
+        )
+        for left, right in lanes
+    ]
+    if rows:
+        _, up_stretch, up_shift = max(rows)
+        placement = _moved(placement, 1, y, int(round(h)), up_stretch, up_shift)
+    return placement, score

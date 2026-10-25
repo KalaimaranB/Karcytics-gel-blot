@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 from karcytics_sdk.plugin.io import PluginConfig
 
 from karcytics_plugins.gel_blot import get_panel_class
 from karcytics_plugins.gel_blot.analysis import assays
+from karcytics_plugins.gel_blot.analysis.commands import blot_region
 from karcytics_plugins.gel_blot.analysis.model.bands import Target, TargetRole
 from karcytics_plugins.gel_blot.analysis.model.geometry import Rect
 from karcytics_plugins.gel_blot.analysis.model.image import ImageRole
@@ -194,9 +196,45 @@ def test_the_stain_free_sample_lines_itself_up(stain_free):
     assert stain_free.progress.status(0)[0].endswith("Total-protein ✓")
 
 
+def test_a_photo_is_lined_up_by_turning_then_boxing_the_same_lanes(sample):
+    sample.go_to(StepId.PLACE)
+    controls, line_up = sample.controls[StepId.PLACE], sample.line_up
+    assert controls.outline.isVisibleTo(controls) and not controls.points.isVisibleTo(controls)
+    assert line_up.outline_step == 1 and sample.bench.canvas.tool == Tool.SELECT
+    assert sample.bench.place.canvas.tool == Tool.CROP
+    line_up.confirm_turn()
+    assert line_up.outline_step == 2
+    # Box the lanes the blot's dashed box marks, where they lie on the photo.
+    x, y, w, h = blot_region(sample.session.membrane, sample.session.measured().signal.shape)
+    lanes = np.array([[x, y, 1], [x + w, y, 1], [x + w, y + h, 1], [x, y + h, 1]])
+    corners = lanes @ ponceau_photo_matrix().T
+    (x0, y0), (x1, y1) = corners.min(0), corners.max(0)
+    sample.bench.place.canvas.rect_drawn.emit(
+        Tool.CROP, Rect(int(x0), int(y0), int(x1 - x0), int(y1 - y0))
+    )
+    placement = sample.session.membrane.images[1].placement
+    assert placement is not None and placement.box is not None
+    assert line_up.outline_step == 3 and line_up.blend
+    assert sample.progress.status(0)[0].endswith("Ponceau ✓")
+    # The linked cursor: pointing at the photo points at the same spot on the blot.
+    sample.bench.place.canvas.hovered.emit(*(ponceau_photo_matrix() @ (200, 150, 1.0)))
+    pointer = sample.bench.selection.pointer
+    assert pointer.x == pytest.approx(200, abs=15) and pointer.y == pytest.approx(150, abs=15)
+
+
+def test_turning_the_photo_starts_the_line_up_again(sample):
+    sample.go_to(StepId.PLACE)
+    sample.line_up.outline((50, 50, 300, 250))
+    sample.line_up.turn(1)
+    entry = sample.session.membrane.images[1]
+    assert entry.placement is None and entry.orientation.quarter_turns == 1
+    assert sample.line_up.outline_step == 1
+
+
 def test_clicking_pairs_on_the_blot_and_the_photo_lines_the_photo_up(sample):
     sample.go_to(StepId.PLACE)
     controls = sample.controls[StepId.PLACE]
+    controls.mode_switch.click()
     assert controls.points.isVisibleTo(controls) and not controls.framing.isVisibleTo(controls)
     canvas, other = sample.bench.canvas, sample.bench.place.canvas
     assert canvas.tool == Tool.POINT
@@ -387,7 +425,7 @@ def test_switching_the_assay_changes_the_normalisation_and_the_words(sample):
 
 def test_the_guide_shows_the_assay_tip(sample):
     sample.go_to(StepId.PLACE)
-    assert sample.guide.tip.isVisibleTo(sample.guide) and "far apart" in sample.guide.tip.text()
+    assert sample.guide.tip.isVisibleTo(sample.guide) and "ladder" in sample.guide.tip.text()
     sample.go_to(StepId.LANES)
     assert not sample.guide.tip.isVisibleTo(sample.guide)
 

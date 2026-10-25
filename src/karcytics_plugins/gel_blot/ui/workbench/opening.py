@@ -78,7 +78,7 @@ class Opener:
         if stain is not None:
             photo = stain.framing == assays.Framing.PHOTO
             path = write_sample_ponceau_photo(folder) if photo else write_sample_stain(folder)
-            self.session.other_images.add(str(path), stain.role)
+            self.session.other_images.add(str(path), stain.role, stain.channel)
         self.panel.show_toast(
             "A made-up blot to practise on. Each step says what to check; Continue moves on."
         )
@@ -92,12 +92,14 @@ class Opener:
         name = slot.in_text if slot is not None else "image of this membrane"
         path = get_image_path(self.panel, f"Add the {name}")
         if path:
-            self.add_image(path, slot.role if slot is not None else ImageRole.TOTAL_PROTEIN)
+            role = slot.role if slot is not None else ImageRole.TOTAL_PROTEIN
+            self.add_image(path, role)
 
     def add_image(self, path: str, role: ImageRole) -> bool:
         """Add `path` to the membrane as `role`, and say what comes next for it."""
+        slot = self.session.assay.slot_for(role)
         try:
-            added = self.session.other_images.add(path, role)
+            added = self.session.other_images.add(path, role, slot.channel if slot else "")
         except (OSError, ValueError) as exc:
             show_error(self.panel, "Could not add the image", f"{Path(path).name}:\n{exc}")
             return False

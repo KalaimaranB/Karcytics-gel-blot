@@ -71,6 +71,7 @@ class BlotCanvas(ImageView):
         self._drag_start: QPointF | None = None
         self._drag_item: QGraphicsLineItem | QGraphicsRectItem | None = None
         self._overlay_item: QGraphicsPixmapItem | None = None
+        self._blend_opacity = 1.0
         self._focus: QRectF | None = None
         for bar in (self.horizontalScrollBar(), self.verticalScrollBar()):
             bar.valueChanged.connect(self.view_changed)
@@ -195,8 +196,32 @@ class BlotCanvas(ImageView):
         rgba[..., 3] = (strength * 200).astype(np.uint8)
         h, w = strength.shape
         image = QImage(rgba.data, w, h, 4 * w, QImage.Format.Format_RGBA8888).copy()
-        self.add_to_layer("blend", QGraphicsPixmapItem(QPixmap.fromImage(image)))
+        item = QGraphicsPixmapItem(QPixmap.fromImage(image))
+        item.setOpacity(self._blend_opacity)
+        self.add_to_layer("blend", item)
         self.layer("blend", z=2)
+
+    def set_blend_opacity(self, opacity: float) -> None:
+        """How strongly the blended image shows (0–1), from now on."""
+        self._blend_opacity = opacity
+
+    def show_target(self, box: tuple[float, float, float, float] | None, label: str = "") -> None:
+        """A dashed box in the accent colour, with `label` above it (the lanes to find)."""
+        self.clear_layer("target")
+        if box is None or not self.has_image:
+            return
+        self.layer("target", z=8)
+        x, y, w, h = box
+        frame = QGraphicsRectItem(QRectF(x, y, w, h))
+        frame.setPen(_pen(Colors.ACCENT_PRIMARY, 2.0, Qt.PenStyle.DashLine))
+        self.add_to_layer("target", frame)
+        if label:
+            text = QGraphicsSimpleTextItem(label)
+            text.setBrush(QBrush(QColor(Colors.ACCENT_PRIMARY)))
+            text.setFlag(QGraphicsSimpleTextItem.GraphicsItemFlag.ItemIgnoresTransformations)
+            text.setPos(x, y)
+            text.moveBy(0, -16 / max(self.transform().m11(), 1e-6))
+            self.add_to_layer("target", text)
 
     # ── Drawing ──────────────────────────────────────────────────────────
 

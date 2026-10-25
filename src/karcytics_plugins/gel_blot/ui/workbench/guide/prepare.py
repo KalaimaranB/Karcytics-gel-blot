@@ -10,15 +10,13 @@ from karcytics_sdk.plugin import (
     BioToggleButton,
     repopulate_combo,
 )
-from karcytics_sdk.plugin.theme_fallback import theme_manager
 from karcytics_sdk.plugin.timing import Debouncer
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QCheckBox, QLabel, QSlider, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QSlider, QWidget
 
 from ....analysis.model.image import DisplayRange
 from ....analysis.session import BlotSession
 from ..bench.blot_canvas import Tool
-from ..line_up import LineUp
 from ..widgets import button, row
 from .controls import SETTLE_MS, StepControls, section
 
@@ -229,137 +227,5 @@ class CropControls(StepControls):
         try:
             self.draw.setChecked(tool == Tool.CROP)
             self.exclude.setChecked(tool == Tool.EXCLUDE)
-        finally:
-            self.syncing = False
-
-
-class PlaceControls(StepControls):
-    """Line another image up, the way that fits it: framed like the blot, or by matching points.
-
-    An image with the blot's shape was taken without moving the membrane:
-    it lines itself up and only needs checking (Blend) and perhaps a nudge.
-    Any other image (a phone photo of the Ponceau) is lined up by clicking
-    the same points in both, pair by pair. The other way stays one click away.
-    """
-
-    def __init__(
-        self, session: BlotSession, line_up: LineUp, parent: QWidget | None = None
-    ) -> None:
-        super().__init__(session, parent)
-        self.line_up = line_up
-        self.status = QLabel("")
-        self.status.setWordWrap(True)
-        self.box.addWidget(self.status)
-
-        self.framing = QWidget()
-        framing = QVBoxLayout(self.framing)
-        framing.setContentsMargins(0, 0, 0, 0)
-        framing.addWidget(
-            section(
-                "Framed like the blot",
-                "Taken on the imager without moving the membrane, so it sits where the blot is. "
-                "The lanes give the sideways shift; nudge the rest by a pixel if Blend shows it off.",
-            )
-        )
-        framing.addWidget(
-            button("Line up as framed", "Line it up as framed like the blot", self._framing)
-        )
-        framing.addWidget(
-            row(
-                button("←", "Nudge left one pixel", lambda: self._nudge(-1, 0)),
-                button("→", "Nudge right one pixel", lambda: self._nudge(1, 0)),
-                button("↑", "Nudge up one pixel", lambda: self._nudge(0, -1)),
-                button("↓", "Nudge down one pixel", lambda: self._nudge(0, 1)),
-            )
-        )
-        self.box.addWidget(self.framing)
-
-        self.points = QWidget()
-        points = QVBoxLayout(self.points)
-        points.setContentsMargins(0, 0, 0, 0)
-        points.addWidget(
-            section(
-                "Click matching points",
-                "Click a point on the blot, then the same point on the other image: a membrane "
-                "corner, a cut notch, a ladder band. Points far apart fit best. Two pairs line it "
-                "up; three or more also catch a flipped image and show how well it fits.",
-            )
-        )
-        self.waiting = QLabel("")
-        self.waiting.setWordWrap(True)
-        theme_manager.apply_style(
-            self.waiting,
-            "color: {ACCENT_PRIMARY}; font-weight: 600; background: {BG_MEDIUM}; "
-            "border-radius: 6px; padding: 6px 8px;",
-        )
-        points.addWidget(self.waiting)
-        self.stretch = QCheckBox("Allow a stretch (3+ pairs)")
-        self.stretch.setToolTip(
-            "For a membrane that shrank or swelled more one way than the other."
-        )
-        self.stretch.toggled.connect(lambda on: None if self.syncing else line_up.set_stretch(on))
-        points.addWidget(self.stretch)
-        points.addWidget(
-            row(
-                button("Undo last pair", "Take back the last point or pair", line_up.undo_pair),
-                button(
-                    "Clear", "Forget every pair; the image is no longer lined up", line_up.clear
-                ),
-            )
-        )
-        self.box.addWidget(self.points)
-
-        self.blend = BioToggleButton("Blend on the blot")
-        self.blend.setToolTip("Lay the other image over the blot in colour, to check it lines up.")
-        self.blend.toggled.connect(lambda on: None if self.syncing else line_up.set_blend(on))
-        self.box.addWidget(self.blend)
-        self.other_way = BioToggleButton("")
-        self.other_way.setToolTip("Line it up the other way")
-        self.other_way.toggled.connect(lambda _on: self.sync())
-        self.box.addWidget(self.other_way)
-        line_up.changed.connect(self.sync)
-
-    def _framing(self) -> None:
-        if self.line_up.index >= 0:
-            self.session.other_images.line_up_framing(self.line_up.index)
-
-    def _nudge(self, dx: float, dy: float) -> None:
-        if self.line_up.index >= 0:
-            self.session.other_images.nudge(self.line_up.index, dx, dy)
-
-    def sync(self) -> None:
-        self.syncing = True
-        try:
-            line_up = self.line_up
-            has_other = line_up.index >= 0
-            self.setEnabled(has_other)
-            placement = line_up.placement()
-            alike = line_up.framed_alike()
-            by_points = (not alike) != self.other_way.isChecked()
-            self.framing.setVisible(has_other and not by_points)
-            self.points.setVisible(has_other and by_points)
-            self.other_way.setText(
-                "Framed like the blot after all?"
-                if by_points
-                else "Framed differently? Click points"
-            )
-            self.other_way.setVisible(has_other)
-            self.waiting.setText(line_up.waiting_for if has_other else "")
-            self.stretch.setChecked(line_up.stretch)
-            self.blend.setChecked(line_up.blend)
-            name = line_up.image_name()
-            name = name[:1].upper() + name[1:]
-            if not has_other:
-                text, tone = "No other image to line up. Add one in Check image.", "FG_SECONDARY"
-            elif placement is None:
-                text, tone = f"{name}: not lined up yet, so it isn't used.", "ACCENT_WARNING"
-            elif placement.pairs:
-                fit = f", within ±{placement.residual:.1f} px" if len(placement.pairs) > 2 else ""
-                text = f"✓ {name}: lined up from {len(placement.pairs)} pairs{fit}."
-                tone = "ACCENT_SUCCESS"
-            else:
-                text, tone = f"✓ {name}: lined up (same framing).", "ACCENT_SUCCESS"
-            self.status.setText(text)
-            theme_manager.apply_style(self.status, f"color: {{{tone}}}; font-weight: 600;")
         finally:
             self.syncing = False

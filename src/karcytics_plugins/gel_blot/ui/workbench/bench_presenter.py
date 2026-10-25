@@ -12,6 +12,7 @@ from karcytics_sdk.plugin import BioMenu
 from karcytics_sdk.plugin.dialogs import get_double, get_text
 from PySide6.QtCore import QObject, QPoint, Signal
 
+from ...analysis.commands import blot_region
 from ...analysis.groups import group_summary
 from ...analysis.model.bands import Band, Target, TargetRole
 from ...analysis.model.geometry import Rect
@@ -21,7 +22,7 @@ from ...analysis.steps import BY_ID, Step, StepId
 from .bench.bench import Bench
 from .bench.blot_canvas import Tool
 from .display import display_image
-from .line_up import LineUp
+from .line_up import LineUp, Mode
 
 #: A click this close (rows) to a band selects it.
 BAND_PICK_PX = 6
@@ -68,8 +69,10 @@ class BenchPresenter(QObject):
     def set_step(self, step: Step) -> None:
         self._step = step
         self._bench.show_step(step)
-        tools = {StepId.CROP: Tool.CROP, StepId.PLACE: Tool.POINT}
+        tools = {StepId.CROP: Tool.CROP, StepId.PLACE: self._line_up_tool()}
         self._bench.canvas.set_tool(tools.get(step.id, Tool.SELECT))
+        if step.id != StepId.PLACE:
+            self._bench.canvas.show_target(None)
         if step.id == StepId.PLACE and self._line_up.index not in self._session.membrane.others():
             self._line_up.choose(-1)
         self._fit_to_crop()
@@ -187,13 +190,27 @@ class BenchPresenter(QObject):
             f"{int(first['n'])}. Compare has the full table."
         )
 
+    def _line_up_tool(self) -> Tool:
+        """Clicks on the blot mark points only when lining up by matching points."""
+        return Tool.POINT if self._line_up.mode == Mode.POINTS else Tool.SELECT
+
     def _show_line_up(self) -> None:
-        """The landmarks on the blot, the other image's pane and, when asked, the blend."""
+        """The box to find (or the landmarks) on the blot, the other image's pane, the blend."""
         if self._step.id != StepId.PLACE:
             return
         line_up, canvas = self._line_up, self._bench.canvas
+        canvas.set_tool(self._line_up_tool())
+        outline = line_up.mode == Mode.OUTLINE and line_up.index >= 0
+        measured = self._session.measured()
+        target = (
+            blot_region(self._session.membrane, measured.signal.shape)
+            if outline and measured is not None
+            else None
+        )
+        canvas.show_target(target, "find these lanes on the photo" if target else "")
         waiting = line_up.on_blot is not None and line_up.on_image is None
-        canvas.show_points(line_up.blot_points(), pending=waiting)
+        canvas.show_points([] if outline else line_up.blot_points(), pending=waiting)
+        canvas.set_blend_opacity(line_up.opacity)
         placed = (
             self._session.derive.placed(self._session.membrane, line_up.index)
             if line_up.blend and line_up.index >= 0

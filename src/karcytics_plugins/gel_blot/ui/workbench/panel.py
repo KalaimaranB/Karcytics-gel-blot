@@ -53,8 +53,9 @@ from .guide.lanes_bands import (
     SampleControls,
     SizesControls,
 )
+from .guide.line_up_controls import PlaceControls
 from .guide.panel import GuidePanel
-from .guide.prepare import CropControls, ImageStepControls, PlaceControls, StraightenControls
+from .guide.prepare import CropControls, ImageStepControls, StraightenControls
 from .guide.results import CompareControls, ExportControls, FigureControls, NormaliseControls
 from .journey import StepBar, thumbnail
 from .line_up import LineUp

@@ -16,7 +16,17 @@ from .model.exposure import exposure_seconds
 from .model.geometry import LaneGeometry, Rect
 from .model.image import DisplayRange, ImageEntry, ImageRole, Orientation, auto_orientation
 from .model.membrane import Membrane
-from .model.placement import Pair, find_shift, fit_landmarks, framing, nudged
+from .model.placement import (
+    Box,
+    Pair,
+    Placement,
+    find_shift,
+    fit_landmarks,
+    framing,
+    nudged,
+    outlined,
+    snap_to_lanes,
+)
 from .pipeline import Stage
 from .stages.bands import snap_peak, window_around
 
@@ -115,6 +125,21 @@ class ImageCommands:
         )
 
 
+def blot_region(m: Membrane, shape: tuple[int, ...]) -> Box:
+    """The box to find on the other image (x, y, w, h): the lanes, from the first lane's left
+    edge to the last one's right, top to bottom of the crop. Without lanes, the crop or the
+    whole image.
+    """
+    lanes = m.lanes
+    if lanes.lanes:
+        left, right = lanes.lanes[0].left, lanes.lanes[-1].right
+        return (float(left), float(lanes.top), float(right - left), float(lanes.bottom - lanes.top))
+    crop = m.image.crop if m.image is not None else None
+    if crop is not None:
+        return (float(crop.x), float(crop.y), float(crop.width), float(crop.height))
+    return (0.0, 0.0, float(shape[1]), float(shape[0]))
+
+
 class MembraneImages:
     """The other images of the membrane: adding them, their role and exposure, lining them up.
 
@@ -131,12 +156,18 @@ class MembraneImages:
             return False
         return self._editor.commit(label, m.with_entry(index, entry))
 
-    def add(self, path: str, role: ImageRole = ImageRole.TOTAL_PROTEIN) -> bool:
-        """Add the image at `path`; one framed like the measured image is lined up at once."""
+    def add(self, path: str, role: ImageRole = ImageRole.TOTAL_PROTEIN, channel: str = "") -> bool:
+        """Add the image at `path`; one framed like the measured image is lined up at once.
+
+        `channel` is the colour channel to read in a colour image ("" to pick the clearest).
+        """
         m, derive = self._editor.membrane, self._editor.derive
         if m.image is None or any(e.path == path for e in m.images):
             return False
         entry = ImageEntry(path=path, role=role, exposure_s=exposure_seconds(path))
+        image = derive.image_at(replace(m, images=(*m.images, entry)), len(m.images))
+        if channel and image is not None and image.raw.ndim == 3:  # noqa: PLR2004 - colour
+            entry = replace(entry, channel=channel)
         added = replace(m, images=(*m.images, entry))
         index = len(added.images) - 1
         image, reference = derive.image_at(added, index), derive.image(added)
@@ -200,6 +231,69 @@ class MembraneImages:
             index,
             replace(m.images[index], placement=fit_landmarks(pairs, stretch)),
         )
+
+    def orient(self, index: int, quarter_turns: int = 0, mirror: bool = False) -> bool:
+        """Turn image `index` by quarter turns (anticlockwise) or mirror it, to match the blot.
+
+        Any placement it had was in its old frame, so it is lined up again from scratch.
+        """
+        m = self._editor.membrane
+        if index == m.active or not 0 <= index < len(m.images):
+            return False
+        entry = m.images[index]
+        o = entry.orientation
+        turned = replace(
+            entry,
+            orientation=Orientation(
+                (o.quarter_turns + quarter_turns) % 4, o.flip_horizontal != mirror, o.flip_vertical
+            ),
+            placement=None,
+        )
+        image = self._editor.derive.image_at(m, index)
+        if image is not None:  # level its bands, as the blot's are
+            turned = replace(turned, orientation=auto_orientation(image, turned))
+        return self._set("Turn the photo", index, turned)
+
+    def outline(self, index: int, box: Box) -> bool:
+        """Line image `index` up from a box drawn on it around the area the blot shows.
+
+        The box is stretched onto the blot's crop (the whole blot when it
+        isn't cropped), then snapped sideways onto the lanes.
+        """
+        m, derive = self._editor.membrane, self._editor.derive
+        reference = derive.measured(m)
+        if index == m.active or not 0 <= index < len(m.images) or reference is None:
+            return False
+        target = blot_region(m, reference.signal.shape)
+        placement = outlined(box, target)
+        snapped = self._snapped(
+            m.with_entry(index, replace(m.images[index], placement=placement)), index, target
+        )
+        entry = replace(m.images[index], placement=snapped or placement)
+        return self._set("Line up (outline)", index, entry)
+
+    def snap(self, index: int) -> bool:
+        """Snap image `index`'s placement sideways onto the lanes again."""
+        m = self._editor.membrane
+        if not 0 <= index < len(m.images) or m.images[index].placement is None:
+            return False
+        entry = m.images[index]
+        reference = self._editor.derive.measured(m)
+        if reference is None:
+            return False
+        snapped = self._snapped(m, index, blot_region(m, reference.signal.shape))
+        return snapped is not None and self._set(
+            "Snap to the lanes", index, replace(entry, placement=snapped)
+        )
+
+    def _snapped(self, m: Membrane, index: int, region: Box) -> Placement | None:
+        derive = self._editor.derive
+        reference, placed = derive.measured(m), derive.placed(m, index)
+        placement = m.images[index].placement
+        if reference is None or placed is None or placement is None:
+            return None
+        lanes = tuple((float(lane.left), float(lane.right)) for lane in m.lanes.lanes)
+        return snap_to_lanes(reference.signal, placed.signal, region, placement, lanes)[0]
 
     def nudge(self, index: int, dx: float, dy: float) -> bool:
         """Move image `index`'s placement by (`dx`, `dy`) pixels on the membrane."""

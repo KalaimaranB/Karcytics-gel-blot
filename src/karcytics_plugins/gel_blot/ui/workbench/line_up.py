@@ -1,20 +1,35 @@
-"""LineUp: which other image is being lined up, and the landmark pairs clicked so far.
+"""LineUp: which other image is being lined up, and how.
 
-A pair is a click on the blot and a click on the same spot in the other
-image, in either order. From the second pair on, every new pair lines the
-image up again (``session.other_images.place``); the pairs stay here while
-there are too few to place it, and come back from the placement when an
-image is chosen again.
+A photo framed unlike the blot is lined up in three steps (``OUTLINE``):
+turn it until its lanes run like the blot's (it is straightened at each
+turn), draw a box on it around the same lanes the blot's lane box marks,
+then check the overlay. The box snaps onto the lanes by itself.
+
+``POINTS`` is the expert's way: a pair is a click on the blot and a click
+on the same spot in the other image, in either order. From the second pair
+on, every new pair lines the image up again (``session.other_images.place``);
+the pairs stay here while there are too few to place it, and come back from
+the placement when an image is chosen again.
 """
 
 from __future__ import annotations
 
+from enum import StrEnum
+
+import numpy as np
 from PySide6.QtCore import QObject, Signal
 
-from ...analysis.model.placement import Pair, Placement, PlaceMethod, pairs_needed
+from ...analysis.model.placement import Box, Pair, Placement, PlaceMethod, pairs_needed
 from ...analysis.session import BlotSession
 
 Point = tuple[float, float]
+#: How strongly the other image is drawn over the blot, at first.
+OPACITY = 0.6
+
+
+class Mode(StrEnum):
+    OUTLINE = "outline"  # turn, box the lanes, check
+    POINTS = "points"  # matching points, pair by pair
 
 
 class LineUp(QObject):
@@ -29,6 +44,9 @@ class LineUp(QObject):
         self.on_image: Point | None = None
         self.stretch = False
         self.blend = False
+        self.mode = Mode.OUTLINE
+        self.opacity = OPACITY
+        self.turned = False  # the user said the photo's lanes now run like the blot's
 
     # ── Which image ──────────────────────────────────────────────────────
 
@@ -41,8 +59,11 @@ class LineUp(QObject):
         self.index = index if index in others else (others[0] if others else -1)
         placement = self.placement()
         self.pairs = list(placement.pairs) if placement else []
-        self.stretch = bool(placement and placement.stretch)
+        self.stretch = bool(placement and placement.stretch and placement.pairs)
         self.on_blot = self.on_image = None
+        self.mode = Mode.POINTS if placement and placement.pairs else Mode.OUTLINE
+        self.turned = placement is not None
+        self.blend = placement is not None
         self.changed.emit()
 
     def sync(self) -> None:
@@ -58,6 +79,70 @@ class LineUp(QObject):
     def placement(self) -> Placement | None:
         m = self.session.membrane
         return m.images[self.index].placement if 0 <= self.index < len(m.images) else None
+
+    # ── Outline: turn, box, check ────────────────────────────────────────
+
+    def set_mode(self, mode: Mode) -> None:
+        self.mode = mode
+        self.changed.emit()
+
+    def turn(self, quarter_turns: int = 0, mirror: bool = False) -> None:
+        """Turn the photo a quarter (or mirror it); it is straightened and must be boxed again."""
+        if self.index >= 0:
+            self.session.other_images.orient(self.index, quarter_turns, mirror)
+            self.pairs, self.on_blot, self.on_image = [], None, None
+            self.turned = False
+            self.blend = False
+        self.changed.emit()
+
+    def confirm_turn(self) -> None:
+        self.turned = True
+        self.changed.emit()
+
+    def outline(self, box: Box) -> None:
+        """Line the photo up from `box` (its pixels) around the same lanes as on the blot."""
+        if self.index >= 0 and box[2] > 1 and box[3] > 1:
+            self.turned = True
+            self.session.other_images.outline(self.index, box)
+            self.blend = True
+        self.changed.emit()
+
+    def snap(self) -> None:
+        if self.index >= 0:
+            self.session.other_images.snap(self.index)
+        self.changed.emit()
+
+    def set_opacity(self, opacity: float) -> None:
+        self.opacity = opacity
+        self.changed.emit()
+
+    @property
+    def outline_step(self) -> int:
+        """Which of the three outline steps is open: 1 turn, 2 box, 3 check."""
+        placement = self.placement()
+        if placement is not None:
+            return 3
+        return 2 if self.turned else 1
+
+    def outlined_box(self) -> Box | None:
+        placement = self.placement()
+        return placement.box if placement is not None else None
+
+    def to_blot(self, x: float, y: float) -> Point | None:
+        """A point of the other image on the blot, once it is lined up."""
+        placement = self.placement()
+        if placement is None:
+            return None
+        bx, by = placement.map(np.array([[x, y]]))[0]
+        return float(bx), float(by)
+
+    def to_image(self, x: float, y: float) -> Point | None:
+        """A point of the blot on the other image, once it is lined up."""
+        placement = self.placement()
+        if placement is None:
+            return None
+        ix, iy = placement.unmap(np.array([[x, y]]))[0]
+        return float(ix), float(iy)
 
     # ── Clicks ───────────────────────────────────────────────────────────
 
@@ -86,7 +171,13 @@ class LineUp(QObject):
 
     @property
     def waiting_for(self) -> str:
-        """What the next click should be, in words."""
+        """What to do next, in words."""
+        if self.mode == Mode.OUTLINE:
+            return {
+                1: "Turn the photo until its lanes run up and down like the blot's",
+                2: "On the photo, drag a box around the same lanes as the box on the blot",
+                3: "Check the overlay: the photo's lanes and ladder should sit on the blot's",
+            }[self.outline_step]
         pair = len(self.pairs) + 1
         if self.on_blot and not self.on_image:
             return f"Pair {pair}: now click the same point on the {self.image_name()} (right)"
