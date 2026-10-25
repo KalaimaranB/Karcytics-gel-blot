@@ -60,6 +60,7 @@ from .guide.results import CompareControls, ExportControls, FigureControls, Norm
 from .journey import StepBar, thumbnail
 from .line_up import LineUp
 from .opening import Opener
+from .prepare_order import PREPARE_STEPS, PrepareOrder
 from .progress import Progress, plural
 from .start_page import StartPage
 from .views.compare import CompareView
@@ -119,6 +120,7 @@ class WorkbenchPanel(PluginBase):
         self.opener = Opener(self.session, self, self._opened)
         self.bench = Bench(self.session, self.line_up, self.opener.choose_other)
         self.presenter = BenchPresenter(self.session, self.bench, self.line_up, self)
+        self.order = PrepareOrder(self.session, self.bench.selection)
         self.controls = self._build_controls()
         self.guide = GuidePanel(self.session, self.controls)
         self.compare = CompareView(self.session, self.choices)
@@ -155,12 +157,14 @@ class WorkbenchPanel(PluginBase):
 
     def _build_controls(self) -> dict[StepId, StepControls]:
         s, c = self.session, self.choices
-        self.crop_controls = CropControls(s)
+        subject = lambda: self.order.subject  # noqa: E731 - the controls ask it each time
+        self.crop_controls = CropControls(s, subject)
+        self.place_controls = PlaceControls(s, self.line_up)
         return {
-            StepId.IMAGE: ImageStepControls(s),
-            StepId.STRAIGHTEN: StraightenControls(s, self.presenter.preview_angle),
+            StepId.IMAGE: ImageStepControls(s, subject),
+            StepId.STRAIGHTEN: StraightenControls(s, subject, self.presenter.preview_angle),
             StepId.CROP: self.crop_controls,
-            StepId.PLACE: PlaceControls(s, self.line_up, self.bench.place.canvas.preview_rotation),
+            StepId.PLACE: self.place_controls,
             StepId.LANES: LaneControls(s),
             StepId.SAMPLES: SampleControls(s),
             StepId.BANDS: BandControls(s),
@@ -207,9 +211,12 @@ class WorkbenchPanel(PluginBase):
         self.start.path_chosen.connect(self.opener.open_recent)
         self.start.resume_requested.connect(lambda: self.pages.setCurrentIndex(1))
         self.bar.assay_requested.connect(self.set_assay)
-        # Go to Line up first (it picks the first image), then choose the one asked for.
-        self.bench.image_list.line_up_requested.connect(lambda _i: self.go_to(StepId.PLACE))
-        self.bench.image_list.line_up_requested.connect(self.line_up.choose)
+        self.bench.image_list.show_requested.connect(self.order.show)
+        self.bench.selection.subject_changed.connect(self._refresh_chrome)
+        # From Line up: check, straighten and crop that image, from its first open step.
+        self.place_controls.prepare_requested.connect(
+            lambda i: self.go_to(self.order.first_open(i)) if i >= 0 else None
+        )
         self.bench.canvas.files_dropped.connect(lambda paths: self.opener.open_image(paths[0]))
         self.bench.canvas.load_requested.connect(self.opener.choose_image)
         self.presenter.hint.connect(self.hint.setText)
@@ -257,7 +264,9 @@ class WorkbenchPanel(PluginBase):
             self.hint.setText(self.step.hint)
         if step_id == StepId.CROP:
             self.crop_controls.set_tool(Tool.CROP)
-        self.guide.show_step(self.step, steps, self.session.assay, self._next_text())
+        self.guide.show_step(
+            self.step, steps, self.session.assay, self._next_text(), self.order.name()
+        )
         self._refresh_chrome()
 
     def back(self) -> None:
@@ -266,7 +275,14 @@ class WorkbenchPanel(PluginBase):
         self.go_to(steps[max(0, at - 1)].id)
 
     def continue_(self) -> None:
-        """Confirm the open step and go on; on Export, write the chosen exports."""
+        """Confirm the open step and go on; on Export, write the chosen exports.
+
+        Check image, Straighten and Crop are done for each image to prepare
+        in turn, the blot first: Continue moves to the next image still to
+        confirm in this step, and only then to the next step.
+        """
+        if self.step.id in PREPARE_STEPS and self.order.confirm(self.step.id):
+            return
         self.progress.done.add(self.step.id)
         if self.step.id == StepId.EXPORT:
             self._export()
@@ -274,9 +290,14 @@ class WorkbenchPanel(PluginBase):
             return
         steps = self.steps
         at = steps.index(self.step) if self.step in steps else 0
-        self.go_to(steps[min(len(steps) - 1, at + 1)].id)
+        following = steps[min(len(steps) - 1, at + 1)]
+        if following.id in PREPARE_STEPS:
+            self.order.enter(following.id)
+        self.go_to(following.id)
 
     def _next_text(self) -> str:
+        if self.step.id in PREPARE_STEPS:
+            return self.order.next_words(self.step.id)
         if self.step.id != StepId.EXPORT:
             return ""
         return f"Export {plural(len(self.choices.export.ready), 'item')}"
@@ -287,6 +308,8 @@ class WorkbenchPanel(PluginBase):
         """A new blot is open: forget the last workflow's file and confirmed steps."""
         self._filename, self._metadata = None, {}
         self.progress.done = set()
+        self.order.reset()
+        self.presenter.forget_levelled()
         self.choices.export.stem = ""
         self.go_to(StepId.IMAGE)
 
@@ -345,9 +368,14 @@ class WorkbenchPanel(PluginBase):
         """The checklist, the step bar and the open Results view, after any change."""
         if self.session.membrane.image is None:
             return
-        self.guide.show_checklist(checklist(self.session, self.step.id))
+        on = self.order.shown if self.step.id in PREPARE_STEPS else None
+        self.guide.show_checklist(checklist(self.session, self.step.id, on))
         if self.step.id == StepId.EXPORT:
             self.guide.next.setText(f"{self._next_text()} →")
+        elif self.step.id in PREPARE_STEPS:  # the image shown, and what comes next, may differ
+            self.guide.show_step(
+                self.step, self.steps, self.session.assay, self._next_text(), self.order.name()
+            )
         self.bar.show_assay(self.session.assay)
         states = self.progress.states(self.step)
         shown = shown_image(self.session)

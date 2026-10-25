@@ -183,18 +183,15 @@ class BlotCanvas(ImageView):
         self.pointer_left.emit()
         super().leaveEvent(event)
 
-    def show_blend(self, signal: np.ndarray | None) -> None:
-        """Another image laid over the blot in the accent colour, to check it lines up."""
+    def show_overlay(self, rgb: np.ndarray | None) -> None:
+        """A picture (H × W × 3, 0–1) laid over the blot, to check another image lines up."""
         self.clear_layer("blend")
-        if signal is None:
+        if rgb is None:
             return
-        color = QColor(Colors.ACCENT_PRIMARY)
-        strength = np.nan_to_num(np.clip(signal, 0.0, 1.0))
-        strength = strength / max(float(strength.max()), 1e-6)
-        rgba = np.zeros((*strength.shape, 4), np.uint8)
-        rgba[..., 0], rgba[..., 1], rgba[..., 2] = color.red(), color.green(), color.blue()
-        rgba[..., 3] = (strength * 200).astype(np.uint8)
-        h, w = strength.shape
+        h, w = rgb.shape[:2]
+        rgba = np.empty((h, w, 4), np.uint8)
+        rgba[..., :3] = (np.clip(rgb, 0.0, 1.0) * 255).astype(np.uint8)
+        rgba[..., 3] = 255
         image = QImage(rgba.data, w, h, 4 * w, QImage.Format.Format_RGBA8888).copy()
         item = QGraphicsPixmapItem(QPixmap.fromImage(image))
         item.setOpacity(self._blend_opacity)
@@ -286,11 +283,28 @@ class BlotCanvas(ImageView):
             self.add_to_layer("bands", box)
 
     def show_regions(self, crop: Rect | None, exclusions: tuple[Rect, ...]) -> None:
+        """The crop as a bold frame with everything outside it dimmed, and the exclusions hatched."""
         self.clear_layer("regions")
         self.layer("regions", z=6)
-        if crop is not None:
-            box = QGraphicsRectItem(QRectF(crop.x, crop.y, crop.width, crop.height))
-            box.setPen(_pen(Colors.FG_PRIMARY, 1.5, Qt.PenStyle.DotLine))
+        if crop is not None and self.has_image:
+            frame = QRectF(crop.x, crop.y, crop.width, crop.height)
+            whole = self.image_rect
+            shade = QColor(0, 0, 0, 120)
+            for part in (
+                QRectF(whole.left(), whole.top(), whole.width(), frame.top() - whole.top()),
+                QRectF(
+                    whole.left(), frame.bottom(), whole.width(), whole.bottom() - frame.bottom()
+                ),
+                QRectF(whole.left(), frame.top(), frame.left() - whole.left(), frame.height()),
+                QRectF(frame.right(), frame.top(), whole.right() - frame.right(), frame.height()),
+            ):
+                if part.width() > 0 and part.height() > 0:
+                    dim = QGraphicsRectItem(part)
+                    dim.setPen(QPen(Qt.PenStyle.NoPen))
+                    dim.setBrush(QBrush(shade))
+                    self.add_to_layer("regions", dim)
+            box = QGraphicsRectItem(frame)
+            box.setPen(_pen(Colors.ACCENT_PRIMARY, 3.0))
             self.add_to_layer("regions", box)
         for rect in exclusions:
             box = QGraphicsRectItem(QRectF(rect.x, rect.y, rect.width, rect.height))
@@ -336,7 +350,7 @@ class BlotCanvas(ImageView):
             return
         elif self._tool != Tool.SELECT or self._is_shift(event):
             self._drag_item = QGraphicsRectItem(QRectF(scene, scene))
-            self._drag_item.setPen(_pen(Colors.ACCENT_WARNING, 1.5, Qt.PenStyle.DashLine))
+            self._drag_item.setPen(_pen(Colors.ACCENT_WARNING, 3.0, Qt.PenStyle.DashLine))
         else:
             lane = self._lanes.lane_at(scene.x())
             self.lane_clicked.emit(-1 if lane is None else lane, scene.y())

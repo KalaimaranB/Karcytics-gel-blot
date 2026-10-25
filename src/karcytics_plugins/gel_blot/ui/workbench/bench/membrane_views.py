@@ -2,8 +2,9 @@
 
 The list shows every image of the membrane (the measured one first) with
 a thumbnail, what it is in this assay ("Blot", "Ponceau stain photo"),
-exposure, saturation and whether it is lined up, and edits them through
-``session.other_images``. An image the assay asks for but that isn't there
+saturation and whether it is lined up, and edits them through
+``session.other_images``; Show picks the one Check image, Straighten and
+Crop work on. An image the assay asks for but that isn't there
 yet shows as an empty row with its own Add button. The Line up pane shows
 the other image beside the blot for clicking landmarks, and how well the
 placement fits.
@@ -13,13 +14,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from karcytics_sdk.plugin import BioCaptionLabel, BioComboBox, BioDoubleSpinBox, repopulate_combo
+from karcytics_sdk.plugin import BioCaptionLabel, BioComboBox, repopulate_combo
 from karcytics_sdk.plugin.theme_fallback import theme_manager
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QGridLayout, QLabel, QVBoxLayout, QWidget
 
 from ....analysis.assays import ImageSlot
-from ....analysis.model.geometry import Rect
 from ....analysis.model.image import ImageEntry, ImageRole
 from ....analysis.model.placement import PlaceMethod
 from ....analysis.session import BlotSession
@@ -51,18 +51,22 @@ def placement_words(entry: ImageEntry) -> str:
         fit = f" · ±{p.residual:.1f} px" if len(p.pairs) > 2 else ""
         return f"lined up · {len(p.pairs)} pairs{fit}"
     if p.box is not None:
-        return "lined up · outlined on the photo"
+        return "lined up · from its crop"
     return "lined up · same framing"
 
 
 class ImageRow(Card):
-    """One image: thumbnail, what it is in this assay, its file, exposure, and a line about it."""
+    """One image: thumbnail, what it is in this assay, its file, and a line about it.
+
+    Show (or the thumbnail) makes it the image Check image, Straighten and Crop work on.
+    """
 
     def __init__(
         self,
         session: BlotSession,
         index: int,
-        line_up: Callable[[int], None] | None = None,
+        show: Callable[[int], None] | None = None,
+        current: bool = False,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent, margins=8)
@@ -93,16 +97,7 @@ class ImageRow(Card):
         self.role.setEnabled(not measured)
         self.role.setVisible(not measured and assay.slot_for(entry.role) is None)
         self.role.currentIndexChanged.connect(self._set_role)
-        self.exposure = BioDoubleSpinBox()
-        self.exposure.setAccessibleName("Exposure time")
-        self.exposure.setRange(0.0, 3600.0)
-        self.exposure.setDecimals(2)
-        self.exposure.setSuffix(" s")
-        self.exposure.setSpecialValueText("exposure?")
-        self.exposure.setValue(entry.exposure_s or 0.0)
-        self.exposure.editingFinished.connect(self._set_exposure)
         grid.addWidget(self.role, 1, 1)
-        grid.addWidget(self.exposure, 1, 2)
         saturated = self._saturated()
         line = (
             "measured: the lanes and bands are read from it"
@@ -114,12 +109,23 @@ class ImageRow(Card):
         grid.addWidget(self.note, 2, 1, 1, 2)
         grid.setColumnStretch(1, 1)
         self.layout_.addLayout(grid)
+        if show is not None:
+            look = button(
+                "Shown" if current else "Show",
+                "Check, straighten and crop this image",
+                lambda: show(index),
+            )
+            look.setEnabled(not current)
+            grid.addWidget(look, 0, 3)
         if not measured:
             remove = button("Remove", "Take this image off the membrane", self._remove)
-            grid.addWidget(remove, 0, 3)
-            if entry.placement is None and line_up is not None:
-                go = button("Line up →", "Line this image up with the blot", lambda: line_up(index))
-                grid.addWidget(go, 1, 3)
+            grid.addWidget(remove, 1, 3)
+        if current:
+            theme_manager.apply_style(
+                self,
+                "QFrame#GelBlotCard { background: {BG_DARK}; border: 2px solid {ACCENT_PRIMARY}; "
+                "border-radius: 12px; }",
+            )
 
     def _saturated(self) -> float:
         measured = self.session.derive.measured_at(self.session.membrane, self.index)
@@ -127,10 +133,6 @@ class ImageRow(Card):
 
     def _set_role(self) -> None:
         self.session.other_images.set_role(self.index, ImageRole(self.role.currentData()))
-
-    def _set_exposure(self) -> None:
-        value = self.exposure.value()
-        self.session.other_images.set_exposure(self.index, value or None)
 
     def _remove(self) -> None:
         self.session.other_images.remove(self.index)
@@ -156,7 +158,7 @@ class MissingRow(Card):
 class ImageList(QWidget):
     """Every image of the membrane, the ones the assay still asks for, and an Add button."""
 
-    line_up_requested = Signal(int)  # an image's index
+    show_requested = Signal(int)  # an image's index: prepare it
 
     def __init__(
         self,
@@ -179,16 +181,26 @@ class ImageList(QWidget):
         layout.addWidget(self.add)
         self._shown: tuple = ()
 
-    def refresh(self) -> None:
+    def refresh(self, shown: int | None = None) -> None:
+        """List the images, with image `shown` (the one being prepared) marked."""
         m, assay = self.session.membrane, self.session.assay
-        key = (m.images, m.active, assay.id)
+        shown = m.active if shown is None else shown
+        key = (m.images, m.active, assay.id, shown)
         if key == self._shown:
             return
         self._shown = key
         clear_layout(self.rows)
         order = [m.active, *m.others()] if m.image is not None else []
+        several = len(order) > 1
         for index in order:
-            self.rows.addWidget(ImageRow(self.session, index, self.line_up_requested.emit))
+            self.rows.addWidget(
+                ImageRow(
+                    self.session,
+                    index,
+                    self.show_requested.emit if several else None,
+                    several and index == shown,
+                )
+            )
         roles = {e.role for i, e in enumerate(m.images) if i != m.active}
         missing = [s for s in assay.slots[1:] if s.role not in roles]
         for slot in missing:
@@ -223,10 +235,8 @@ class PlacePane(Pane):
         self.picker.currentIndexChanged.connect(self._picked)
         self.body.addWidget(self.picker)
         self.canvas = BlotCanvas()
-        self.canvas.set_tool(Tool.CROP)
         self.canvas.setMinimumHeight(240)
         self.canvas.point_clicked.connect(line_up.click_image)
-        self.canvas.rect_drawn.connect(self._boxed)
         self.canvas.hovered.connect(self._hovered)
         self.canvas.pointer_left.connect(self.pointer.clear)
         self.body.addWidget(self.canvas, 1)
@@ -240,14 +250,6 @@ class PlacePane(Pane):
         self.facts = Facts()
         self.body.addWidget(self.facts)
         self._shown: tuple = ()
-
-    def _boxed(self, _tool: object, rect: Rect) -> None:
-        """A drag on the photo: its crop while cropping, otherwise the box around the lanes."""
-        box = (rect.x, rect.y, rect.width, rect.height)
-        if self.line_up.cropping:
-            self.line_up.crop(box)
-        else:
-            self.line_up.outline(box)
 
     def _hovered(self, x: float, y: float) -> None:
         """Point at the same spot on the blot (once the image is lined up)."""
@@ -285,16 +287,19 @@ class PlacePane(Pane):
         entry = m.images[index]
         name = self.session.assay.image_name(entry.role)
         self.header.title.setText(f"{name}  ·  {entry.title}")
-        outline = line_up.mode == Mode.OUTLINE
+        points = line_up.mode == Mode.POINTS
+        framed = entry.placement is not None and entry.placement.method == PlaceMethod.FRAMING
         self.header.set_note(
             "Lined itself up: same framing as the blot"
-            if entry.placement is not None and entry.placement.method == PlaceMethod.FRAMING
-            else "Drag a box around the same lanes as on the blot"
-            if outline
+            if framed
             else "Click the same points as on the blot"
+            if points
+            else "Its crop, lined up on the blot's"
+            if entry.placement is not None
+            else "Not cropped yet: crop it in Prepare › Crop"
         )
-        self.canvas.set_tool(Tool.CROP if outline else Tool.POINT)
-        key = (index, entry.path, entry.channel, entry.orientation, entry.display)
+        self.canvas.set_tool(Tool.POINT if points else Tool.SELECT)
+        key = (index, entry.path, entry.channel, entry.orientation, entry.display, entry.exclusions)
         measured = self.session.derive.measured_at(m, index)
         if key != self._shown and measured is not None:
             shown = other_image(self.session, index)
@@ -302,9 +307,7 @@ class PlacePane(Pane):
                 self.canvas.show_image(shown, measured.saturated, keep_view=False)
             self._shown = key
         waiting = line_up.on_image is not None and line_up.on_blot is None
-        self.canvas.show_points([] if outline else line_up.image_points(), pending=waiting)
-        box = line_up.outlined_box() if outline else None
-        self.canvas.show_target(box, "the same lanes" if box else "")
+        self.canvas.show_points(line_up.image_points() if points else [], pending=waiting)
         self.canvas.show_regions(entry.crop, ())
         self.canvas.set_focus(entry.crop)
         self._show_fit(entry)

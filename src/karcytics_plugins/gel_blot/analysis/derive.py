@@ -16,7 +16,7 @@ import numpy as np
 
 from .model.bands import Band
 from .model.geometry import Rect
-from .model.image import BlotImage, ImageEntry, ImageRole, Measured, measure
+from .model.image import BlotImage, ImageEntry, ImageRole, Measured, measure, without_exclusions
 from .model.membrane import Membrane
 from .model.placement import PlaceMethod, warp_onto
 from .pipeline import Stage
@@ -95,9 +95,9 @@ class Derivations:
         if image is None:
             return None
         entry = self.entry_as_measured(m, index)
-        key = (entry.path, entry.channel, entry.orientation)
+        key = (entry.path, entry.channel, entry.orientation, entry.exclusions)
         if key not in self._measured:
-            self._measured[key] = measure(image, entry)
+            self._measured[key] = without_exclusions(measure(image, entry), entry.exclusions)
         return self._measured[key]
 
     def placed(self, m: Membrane, index: int) -> Measured | None:
@@ -143,6 +143,7 @@ class Derivations:
             entry.path,
             entry.channel,
             entry.orientation,
+            entry.exclusions,
             m.lanes,
             background.id,
             tuple(sorted(params.items())),

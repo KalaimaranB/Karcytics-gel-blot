@@ -10,7 +10,6 @@ from karcytics_sdk.plugin.io import PluginConfig
 
 from karcytics_plugins.gel_blot import get_panel_class
 from karcytics_plugins.gel_blot.analysis import assays
-from karcytics_plugins.gel_blot.analysis.commands import blot_region
 from karcytics_plugins.gel_blot.analysis.model.bands import Target, TargetRole
 from karcytics_plugins.gel_blot.analysis.model.geometry import Rect
 from karcytics_plugins.gel_blot.analysis.model.image import ImageRole
@@ -96,8 +95,12 @@ def test_opening_an_image_remembers_it(panel, tmp_path):
 
 
 def test_continue_confirms_the_step_and_moves_on(sample):
+    assert "Now the Ponceau stain photo" in sample.guide.next.text()
+    sample.guide.next.click()  # the blot is checked: now the Ponceau photo, in the same step
+    assert sample.step.id == StepId.IMAGE and sample.bench.selection.subject == 1
+    assert sample.guide.title.text() == "Check the Ponceau stain photo"
     sample.guide.next.click()
-    assert sample.step.id == StepId.STRAIGHTEN
+    assert sample.step.id == StepId.STRAIGHTEN and sample.bench.selection.subject is None
     assert sample.progress.states(sample.step)[StepId.IMAGE] == StepState.DONE
 
 
@@ -196,25 +199,28 @@ def test_the_stain_free_sample_lines_itself_up(stain_free):
     assert stain_free.progress.status(0)[0].endswith("Total-protein ✓")
 
 
-def test_a_photo_is_lined_up_by_turning_then_boxing_the_same_lanes(sample):
-    sample.go_to(StepId.PLACE)
-    controls, line_up = sample.controls[StepId.PLACE], sample.line_up
-    assert controls.outline.isVisibleTo(controls) and not controls.points.isVisibleTo(controls)
-    assert line_up.outline_step == 1 and sample.bench.canvas.tool == Tool.SELECT
-    assert sample.bench.place.canvas.tool == Tool.CROP
-    line_up.confirm_turn()
-    assert line_up.outline_step == 2
-    # Box the lanes the blot's dashed box marks, where they lie on the photo.
-    x, y, w, h = blot_region(sample.session.membrane, sample.session.measured().signal.shape)
-    lanes = np.array([[x, y, 1], [x + w, y, 1], [x + w, y + h, 1], [x, y + h, 1]])
-    corners = lanes @ ponceau_photo_matrix().T
+def _photo_box(sample) -> Rect:
+    """Where the whole sample blot lies on the photo (the photo isn't straightened)."""
+    h, w = sample.session.measured().signal.shape
+    corners = np.array([[0, 0, 1], [w, 0, 1], [w, h, 1], [0, h, 1]]) @ ponceau_photo_matrix().T
     (x0, y0), (x1, y1) = corners.min(0), corners.max(0)
-    sample.bench.place.canvas.rect_drawn.emit(
-        Tool.CROP, Rect(int(x0), int(y0), int(x1 - x0), int(y1 - y0))
-    )
-    placement = sample.session.membrane.images[1].placement
-    assert placement is not None and placement.box is not None
-    assert line_up.outline_step == 3 and line_up.blend
+    return Rect(int(x0), int(y0), int(x1 - x0), int(y1 - y0))
+
+
+def test_a_photo_cropped_like_the_blot_lines_itself_up(sample):
+    sample.go_to(StepId.PLACE)
+    controls = sample.controls[StepId.PLACE]
+    assert controls.crops.isVisibleTo(controls) and controls.uncropped.isVisibleTo(controls)
+    sample.bench.selection.prepare(1)
+    sample.go_to(StepId.CROP)
+    assert sample.presenter.prepared == 1 and sample.bench.subject.isVisibleTo(sample.bench)
+    sample.bench.canvas.rect_drawn.emit(Tool.CROP, _photo_box(sample))  # on the photo, shown
+    entry = sample.session.membrane.images[1]
+    assert entry.crop == _photo_box(sample) and entry.placement is not None
+    assert sample.session.membrane.image.crop is None  # the blot's frame is untouched
+    sample.go_to(StepId.PLACE)
+    assert controls.check.isVisibleTo(controls) and sample.line_up.blend
+    assert sample.bench.canvas.layer("blend").childItems()  # the two-colour overlay
     assert sample.progress.status(0)[0].endswith("Ponceau ✓")
     # The linked cursor: pointing at the photo points at the same spot on the blot.
     sample.bench.place.canvas.hovered.emit(*(ponceau_photo_matrix() @ (200, 150, 1.0)))
@@ -222,13 +228,10 @@ def test_a_photo_is_lined_up_by_turning_then_boxing_the_same_lanes(sample):
     assert pointer.x == pytest.approx(200, abs=15) and pointer.y == pytest.approx(150, abs=15)
 
 
-def test_turning_the_photo_starts_the_line_up_again(sample):
+def test_line_up_sends_an_uncropped_photo_to_be_prepared(sample):
     sample.go_to(StepId.PLACE)
-    sample.line_up.outline((50, 50, 300, 250))
-    sample.line_up.turn(1)
-    entry = sample.session.membrane.images[1]
-    assert entry.placement is None and entry.orientation.quarter_turns == 1
-    assert sample.line_up.outline_step == 1
+    sample.controls[StepId.PLACE].prepare_requested.emit(1)
+    assert sample.step.id == StepId.IMAGE and sample.presenter.prepared == 1
 
 
 def test_clicking_pairs_on_the_blot_and_the_photo_lines_the_photo_up(sample):
@@ -249,13 +252,18 @@ def test_clicking_pairs_on_the_blot_and_the_photo_lines_the_photo_up(sample):
     assert placement.scale == pytest.approx(1 / 0.8, rel=1e-3)
     assert sample.bench.place.pairs.rowCount() == 3
     assert sample.progress.status(0)[0].endswith("Ponceau ✓")
-    controls.blend.click()
-    assert sample.line_up.blend
+    assert sample.line_up.blend  # the overlay shows once it is lined up
+    controls.points_blend.click()
+    assert not sample.line_up.blend
 
 
-def test_a_not_lined_up_image_has_a_line_up_button(sample):
-    sample.bench.image_list.line_up_requested.emit(1)
-    assert sample.step.id == StepId.PLACE and sample.line_up.index == 1
+def test_show_puts_another_image_on_the_bench(sample):
+    sample.bench.image_list.show_requested.emit(1)
+    assert sample.presenter.prepared == 1
+    controls = sample.controls[StepId.IMAGE]
+    controls.channel.setCurrentIndex(controls.channel.findData("0"))
+    assert sample.session.membrane.images[1].channel == "0"  # the photo's, not the blot's
+    assert sample.session.membrane.image.channel != "0"
 
 
 def test_normalise_offers_the_stain(named):
@@ -334,6 +342,7 @@ def test_exporting_writes_the_chosen_files(named, tmp_path):
 def test_state_and_progress_round_trip_through_a_workflow_payload(sample, qtbot):
     sample.session.bands.name_target(Target("p-AKT", *_window(60)))
     sample.continue_()
+    sample.continue_()  # the blot, then the photo
     payload = sample.export_state()
     other = WorkbenchPanel()
     qtbot.addWidget(other)
@@ -438,25 +447,16 @@ def test_starting_another_blot_offers_the_way_back(sample):
     assert sample.pages.currentIndex() == 1
 
 
-def test_the_photo_is_prepared_like_the_blot_before_boxing(sample):
-    sample.go_to(StepId.PLACE)
-    prep, line_up, entry = sample.controls[StepId.PLACE].prep, sample.line_up, None
-    prep.crop.click()  # crop to the membrane: the next drag on the photo frames it
-    assert line_up.cropping
-    sample.bench.place.canvas.rect_drawn.emit(Tool.CROP, Rect(60, 40, 440, 380))
-    entry = sample.session.membrane.images[1]
-    assert entry.crop == Rect(60, 40, 440, 380) and entry.placement is None
-    assert not line_up.cropping
-    prep.channel.setCurrentIndex(prep.channel.findData("1"))
-    assert sample.session.membrane.images[1].channel == "1"
-    sample.session.other_images.straighten(1, 2.0)
-    assert sample.session.membrane.images[1].orientation.angle == 2.0
-
-
-def test_straightening_an_outlined_photo_fits_the_same_box_again(sample):
-    sample.go_to(StepId.PLACE)
-    sample.line_up.outline((80, 60, 360, 300))
+def test_straightening_a_cropped_photo_lines_it_up_again(sample):
+    sample.session.other_images.prepare(1).crop(_photo_box(sample))
     before = sample.session.membrane.images[1].placement
-    sample.session.other_images.straighten(1, 1.5)
+    sample.session.other_images.prepare(1).straighten(1.5)
     after = sample.session.membrane.images[1].placement
-    assert after is not None and after.box == before.box and after.matrix != before.matrix
+    assert before is not None and after is not None and after.matrix != before.matrix
+
+
+def test_straighten_turns_each_image_when_it_first_shows_it(sample):
+    assert sample.session.membrane.images[1].orientation.angle == 0.0
+    sample.bench.selection.prepare(1)
+    sample.go_to(StepId.STRAIGHTEN)
+    assert abs(sample.session.membrane.images[1].orientation.angle) > 2  # the photo's 4° tilt

@@ -51,6 +51,23 @@ CONFIRM = {
 }
 
 
+#: Check image, Straighten and Crop when they show another image than the blot ({}: its name).
+PHOTO_TITLES = {
+    StepId.IMAGE: "Check the {}",
+    StepId.STRAIGHTEN: "Straighten the {}",
+    StepId.CROP: "Crop the {}",
+}
+PHOTO_WORDS = {
+    StepId.IMAGE: "Check the {}: pick the colour the stain shows best in, and set the display "
+    "so its lanes are easy to see. Only the blot is measured; this says how much protein each "
+    "lane holds.",
+    StepId.STRAIGHTEN: "Turn the {} as the blot was turned: a quarter turn until its lanes run "
+    "up and down with the ladder on the same side as on the blot, then level its bands.",
+    StepId.CROP: "Frame the same part of the membrane as the blot's frame (shown beside it), "
+    "edge to edge. The two frames line it up on the blot.",
+}
+
+
 def next_words(step: Step, steps: list[Step]) -> str:
     """The Continue button's words at `step`: "Cropped · Find lanes"."""
     at = steps.index(step) if step in steps else -1
@@ -202,13 +219,18 @@ class GuidePanel(QWidget):
         steps: list[Step] | None = None,
         assay: Assay | None = None,
         next_text: str = "",
+        subject: str = "",
     ) -> None:
-        """Open `step` of `steps` (the assay's), in `assay`'s words."""
+        """Open `step` of `steps` (the assay's), in `assay`'s words; `subject` names the image
+        Check image, Straighten or Crop shows when it isn't the blot.
+        """
         steps = steps if steps is not None else list(STEPS)
         at = steps.index(step) if step in steps else step.index
         self.kicker.setText(f"{GROUPS[step.group].upper()} · STEP {at + 1} OF {len(steps)}")
-        self.title.setText(step.title)
-        self.sentence.setText(assay.sentence(step.id, step.sentence) if assay else step.sentence)
+        photo = bool(subject) and step.id in PHOTO_WORDS
+        self.title.setText(PHOTO_TITLES[step.id].format(subject) if photo else step.title)
+        sentence = assay.sentence(step.id, step.sentence) if assay else step.sentence
+        self.sentence.setText(PHOTO_WORDS[step.id].format(subject) if photo else sentence)
         tip = assay.tips.get(step.id, "") if assay else ""
         self.tip.setText(f"<b>{assay.icon} {assay.name}</b><br>{tip}" if assay and tip else "")
         self.tip.setVisible(bool(tip))

@@ -1,4 +1,9 @@
-"""Controls for the Prepare steps: check the image, straighten it, crop it, line up the others."""
+"""Controls for the Prepare steps: check the image, straighten it, crop it, line up the others.
+
+Check image, Straighten and Crop work on one image at a time, the blot or
+a Ponceau photo (``Selection.subject``), so a photo is prepared exactly as
+the blot is: ``PreparedControls.image`` is the chosen image's commands.
+"""
 
 from __future__ import annotations
 
@@ -14,43 +19,74 @@ from karcytics_sdk.plugin.timing import Debouncer
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QSlider, QWidget
 
-from ....analysis.model.image import DisplayRange
+from ....analysis.commands import ImageCommands
+from ....analysis.model.image import DisplayRange, ImageEntry
 from ....analysis.session import BlotSession
 from ..bench.blot_canvas import Tool
-from ..widgets import button, row
+from ..widgets import button, caption, row
 from .controls import SETTLE_MS, StepControls, section
+from .range_slider import RangeSlider
 
 _ANGLE_STEPS = 20  # slider steps per degree
 _ANGLE_RANGE = 15.0
-_SLIDER_STEPS = 1000
+
+#: Which image the Prepare steps work on: its index, or None for the blot.
+Subject = Callable[[], "int | None"]
 
 # ── Prepare ──────────────────────────────────────────────────────────────
 
 
-class ImageStepControls(StepControls):
-    def __init__(self, session: BlotSession, parent: QWidget | None = None) -> None:
+class PreparedControls(StepControls):
+    """Controls that act on the image being prepared (the blot, or a photo of the membrane)."""
+
+    def __init__(self, session: BlotSession, subject: Subject, parent: QWidget | None = None):
         super().__init__(session, parent)
+        self._subject = subject
+
+    @property
+    def index(self) -> int:
+        chosen = self._subject()
+        m = self.session.membrane
+        return chosen if chosen is not None and 0 <= chosen < len(m.images) else m.active
+
+    @property
+    def image(self) -> ImageCommands:
+        return self.session.other_images.prepare(self.index)
+
+    def entry(self) -> ImageEntry | None:
+        m, i = self.session.membrane, self.index
+        return m.images[i] if 0 <= i < len(m.images) else None
+
+
+class ImageStepControls(PreparedControls):
+    def __init__(self, session: BlotSession, subject: Subject, parent: QWidget | None = None):
+        super().__init__(session, subject, parent)
         self.box.addWidget(
-            section("Channel", "For colour or multichannel files: which channel holds the signal.")
+            section(
+                "Channel",
+                "For colour or multichannel files: which channel holds the signal. A Ponceau "
+                "photo reads best in green, where the red stain is darkest.",
+            )
         )
         self.channel = BioComboBox()
         self.channel.currentIndexChanged.connect(self._set_channel)
         self.box.addWidget(self.channel)
         self.box.addWidget(
             section(
-                "Display", "Only changes how the image looks on screen. Never changes a number."
+                "Display",
+                "Drag the black and white points to see faint bands. Only changes how the image "
+                "looks on screen; never a number.",
             )
         )
-        self.low, self.high = QSlider(Qt.Orientation.Horizontal), QSlider(Qt.Orientation.Horizontal)
+        self.display = RangeSlider("Black and white points")
         self._apply_display = Debouncer(self._display_now)
-        for slider, name in ((self.low, "Black point"), (self.high, "White point")):
-            slider.setRange(0, _SLIDER_STEPS)
-            slider.setAccessibleName(name)
-            slider.setToolTip(name)
-            slider.valueChanged.connect(
-                lambda _v: None if self.syncing else self._apply_display.trigger(SETTLE_MS)
-            )
-            self.box.addWidget(slider)
+        self.display.range_changed.connect(
+            lambda _lo, _hi: None if self.syncing else self._apply_display.trigger(SETTLE_MS)
+        )
+        self.box.addWidget(self.display)
+        self.box.addWidget(
+            row(button("Reset display", "Show the full range again", self._reset_display))
+        )
         self.box.addWidget(
             section(
                 "Bands are",
@@ -62,25 +98,27 @@ class ImageStepControls(StepControls):
         self.polarity.addItem("Light on a dark membrane", False)
         self.polarity.currentIndexChanged.connect(
             lambda _i: (
-                None if self.syncing else session.images.set_dark_bands(self.polarity.currentData())
+                None if self.syncing else self.image.set_dark_bands(self.polarity.currentData())
             )
         )
         self.box.addWidget(self.polarity)
 
     def _set_channel(self) -> None:
         if not self.syncing and self.channel.currentData() is not None:
-            self.session.images.set_channel(str(self.channel.currentData()))
+            self.image.set_channel(str(self.channel.currentData()))
 
     def _display_now(self) -> None:
-        low, high = self.low.value() / _SLIDER_STEPS, self.high.value() / _SLIDER_STEPS
-        self.session.images.set_display(DisplayRange(low, max(high, low + 0.01)))
+        self.image.set_display(DisplayRange(self.display.low, self.display.high))
+
+    def _reset_display(self) -> None:
+        self.display.set_range(0.0, 1.0)
+        self.image.set_display(DisplayRange(0.0, 1.0))
 
     def sync(self) -> None:
-        entry, image, measured = (
-            self.session.membrane.image,
-            self.session.blot_image(),
-            self.session.measured(),
-        )
+        m, index = self.session.membrane, self.index
+        entry = self.entry()
+        image = self.session.derive.image_at(m, index)
+        measured = self.session.derive.measured_at(m, index)
         if entry is None or image is None or measured is None:
             return
         self.syncing = True
@@ -88,29 +126,33 @@ class ImageStepControls(StepControls):
             names = [("Automatic", "auto")] + [
                 (n, str(i)) for i, n in enumerate(image.channel_names)
             ]
-            repopulate_combo(self.channel, names, restore_data=entry.channel)
+            repopulate_combo(self.channel, names, restore_data=entry.channel or "auto")
             self.channel.setEnabled(len(names) > 2)
-            self.low.setValue(round(entry.display.low * _SLIDER_STEPS))
-            self.high.setValue(round(entry.display.high * _SLIDER_STEPS))
+            self.display.set_range(entry.display.low, entry.display.high)
             self.polarity.setCurrentIndex(0 if measured.dark_bands else 1)
         finally:
             self.syncing = False
 
 
-class StraightenControls(StepControls):
+class StraightenControls(PreparedControls):
     """The angle as a slider and a number box; both turn the image as they move."""
 
     def __init__(
-        self, session: BlotSession, preview: Callable[[float], None], parent: QWidget | None = None
+        self,
+        session: BlotSession,
+        subject: Subject,
+        preview: Callable[[float], None],
+        parent: QWidget | None = None,
     ) -> None:
-        super().__init__(session, parent)
+        super().__init__(session, subject, parent)
         self._preview = preview
-        self._apply = Debouncer(self._apply_now)
+        self._apply = Debouncer(self._straighten_now)
         self.box.addWidget(
             section(
                 "Turn",
-                "Drag until the bands sit on the dashed guides, or type an angle. The arrow keys "
-                "nudge it by a quarter of a degree. Auto finds the tilt from the bands.",
+                "Turned automatically when this step opened. Check the bands sit on the dashed "
+                "guides; if not, drag, or type an angle (the arrow keys nudge it by a quarter "
+                "of a degree). Auto finds the tilt from the bands again.",
             )
         )
         self.slider = QSlider(Qt.Orientation.Horizontal)
@@ -125,20 +167,30 @@ class StraightenControls(StepControls):
         self.slider.valueChanged.connect(self._slider_moved)
         self.angle.valueChanged.connect(self._angle_changed)
         self.box.addWidget(row(self.slider, self.angle, stretch=False))
-        images = session.images
         self.box.addWidget(
-            button("Auto-straighten", "Find the tilt from the bands", images.auto_orient)
+            button(
+                "Auto-straighten", "Find the tilt from the bands", lambda: self.image.auto_orient()
+            )
         )
         self.box.addWidget(
-            row(
-                button("⟲ 90°", "Turn a quarter anticlockwise", lambda: images.turn(1)),
-                button("⟳ 90°", "Turn a quarter clockwise", lambda: images.turn(3)),
+            section(
+                "Quarter turns and mirror",
+                "A photo taken on the bench is often a quarter turn off: turn it until its lanes "
+                "run up and down with the ladder on the same side as on the blot.",
             )
         )
         self.box.addWidget(
             row(
-                button("Flip ↔", "Mirror left to right", lambda: images.flip(True)),
-                button("Flip ↕", "Mirror top to bottom", lambda: images.flip(False)),
+                button(
+                    "⟲ 90°", "Turn a quarter anticlockwise", lambda: self.image.turn(1, level=True)
+                ),
+                button("⟳ 90°", "Turn a quarter clockwise", lambda: self.image.turn(3, level=True)),
+            )
+        )
+        self.box.addWidget(
+            row(
+                button("Flip ↔", "Mirror left to right", lambda: self.image.flip(True)),
+                button("Flip ↕", "Mirror top to bottom", lambda: self.image.flip(False)),
             )
         )
 
@@ -166,11 +218,11 @@ class StraightenControls(StepControls):
         self._preview(self.angle.value())
         self._apply.trigger(SETTLE_MS)
 
-    def _apply_now(self) -> None:
-        self.session.images.straighten(round(self.angle.value(), 2))
+    def _straighten_now(self) -> None:
+        self.image.straighten(round(self.angle.value(), 2))
 
     def sync(self) -> None:
-        entry = self.session.membrane.image
+        entry = self.entry()
         if entry is None:
             return
         self.syncing = True
@@ -181,31 +233,38 @@ class StraightenControls(StepControls):
             self.syncing = False
 
 
-class CropControls(StepControls):
+class CropControls(PreparedControls):
     tool_changed = Signal(object)  # Tool
 
-    def __init__(self, session: BlotSession, parent: QWidget | None = None) -> None:
-        super().__init__(session, parent)
+    def __init__(self, session: BlotSession, subject: Subject, parent: QWidget | None = None):
+        super().__init__(session, subject, parent)
         self.box.addWidget(
-            section("Frame", "Drag on the image to draw the frame around the membrane.")
+            section(
+                "Frame",
+                "Drag on the image to draw the frame around the membrane. Lanes are looked for "
+                "inside it. Crop a Ponceau photo to the same part of the membrane as the blot: "
+                "the two frames are what lines it up.",
+            )
         )
+        self.same = caption("")
+        self.same.setVisible(False)
+        self.box.addWidget(self.same)
         self.draw = BioToggleButton("Draw the frame")
         self.exclude = BioToggleButton("Exclude a speck")
         self.exclude.setToolTip(
-            "Drag over dust, a bubble or a blotch to leave it out of every measurement."
+            "Drag over dust, a bubble or a blotch: its pixels are filled in from either side, "
+            "so it adds nothing to a band or a lane."
         )
         self.draw.toggled.connect(lambda on: self._tool(Tool.CROP, on))
         self.exclude.toggled.connect(lambda on: self._tool(Tool.EXCLUDE, on))
         self.box.addWidget(row(self.draw, self.exclude))
         self.box.addWidget(
             row(
+                button("Whole image", "Use the whole image", lambda: self.image.crop(None)),
                 button(
-                    "Whole image",
-                    "Search the whole image for lanes",
-                    lambda: session.images.crop(None),
-                ),
-                button(
-                    "Clear exclusions", "Measure every pixel again", session.images.clear_exclusions
+                    "Clear exclusions",
+                    "Measure every pixel again",
+                    lambda: self.image.clear_exclusions(),
                 ),
             )
         )
@@ -221,6 +280,15 @@ class CropControls(StepControls):
         finally:
             self.syncing = False
         self.tool_changed.emit(tool if on else Tool.SELECT)
+
+    def sync(self) -> None:
+        photo = self.index != self.session.membrane.active
+        self.same.setVisible(photo)
+        if photo:
+            self.same.setText(
+                "The blot's frame is shown beside the photo: frame the same part of the membrane "
+                "here, edge to edge."
+            )
 
     def set_tool(self, tool: Tool) -> None:
         self.syncing = True

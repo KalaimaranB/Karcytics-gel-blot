@@ -102,8 +102,9 @@ _BLOT = ImageSlot(
 )
 
 _LINE_UP_BY_HAND = (
-    "Your Ponceau photo was taken on its own, so it is framed differently from the blot. Show "
-    "Gel & Blot where the blot's lanes are on it: the same lanes, in the same order."
+    "Your Ponceau photo was taken on its own, so it is framed differently from the blot. "
+    "Cropped to the same part of the membrane, it lined itself up from the two frames; check "
+    "that its lanes and ladder sit on the blot's."
 )
 
 WESTERN_PONCEAU = Assay(
@@ -119,7 +120,7 @@ WESTERN_PONCEAU = Assay(
             ImageRole.TOTAL_PROTEIN,
             "Ponceau stain photo",
             "A photo or scan of the same membrane after Ponceau S, before blocking. It doesn't "
-            "need to be framed like the blot: you'll line it up with a few clicks.",
+            "need to be framed like the blot: you'll turn and crop it as you do the blot.",
             Framing.PHOTO,
             optional=True,
             called="Ponceau stain photo",
@@ -131,9 +132,9 @@ WESTERN_PONCEAU = Assay(
     loading=Loading.TOTAL_PROTEIN,
     guide={
         StepId.IMAGE: "Check the blot: the image whose bands are measured. The Ponceau photo "
-        "below it is only used for loading.",
-        StepId.CROP: "Drag a frame around the membrane on the blot. The Ponceau photo follows "
-        "the blot once it is lined up.",
+        "is checked next, the same way; it is only used for loading.",
+        StepId.CROP: "Drag a frame around the membrane on the blot. Then frame the same part "
+        "of the membrane on the Ponceau photo: the two frames line it up.",
         StepId.PLACE: _LINE_UP_BY_HAND,
         StepId.PROTEINS: "Name the target's row (p-ERK, …). There's no housekeeping row to "
         "name: the Ponceau stain is the loading control.",
@@ -143,8 +144,8 @@ WESTERN_PONCEAU = Assay(
     tips={
         StepId.IMAGE: "Measure the chemi image, not the Ponceau: the stain only says how much "
         "protein is in each lane.",
-        StepId.PLACE: "The ladder is the easiest guide: it shows in both images. Turn the "
-        "photo until it is on the same side as on the blot.",
+        StepId.PLACE: "The ladder is the easiest guide: it shows in both images. A coloured "
+        "fringe along it shows which way the photo is off.",
         StepId.NORMALISE: "The chart shows each lane's Ponceau total. A lane far from the rest "
         "was loaded unevenly, which is exactly what this corrects.",
     },

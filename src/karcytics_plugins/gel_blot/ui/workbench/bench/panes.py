@@ -20,9 +20,9 @@ from PySide6.QtWidgets import QHeaderView, QLabel, QTableWidgetItem, QVBoxLayout
 
 from ....analysis.model.plan import LaneKind
 from ....analysis.session import BlotSession
-from ..display import pixmap, shown_image
+from ..display import display_image, pixmap, shown_image
 from ..widgets import ComingCard, Facts, PaneHeader, Placeholder, fit_rows, make_table, table_cell
-from .charts import AcrossView, HeightsView, HistogramView, LoadingView, LoupeView
+from .charts import AcrossView, HistogramView, LoadingView, LoupeView
 from .lane_axis import LaneAxis
 from .selection import Selection
 from .side_views import LaneTraceView
@@ -53,6 +53,20 @@ class Pane(QWidget):
 
     def show_pointer(self) -> None:
         """Mark where the shared pointer is (most panes have nothing to mark)."""
+
+    def prepared(self) -> int:
+        """The image Check image, Straighten and Crop work on (the blot unless another is chosen)."""
+        m, chosen = self.session.membrane, self.selection.subject
+        return chosen if chosen is not None and 0 <= chosen < len(m.images) else m.active
+
+    def prepared_display(self) -> np.ndarray | None:
+        """The prepared image as the user sees it (grey 0–1, its own contrast)."""
+        m, index = self.session.membrane, self.prepared()
+        measured = self.session.derive.measured_at(m, index)
+        if measured is None:
+            return None
+        d = m.images[index].display
+        return display_image(measured.signal, measured.dark_bands, d.low, d.high)
 
     def pointed_lane(self) -> int | None:
         x = self.pointer.x
@@ -93,7 +107,12 @@ class Pane(QWidget):
 
 
 class ImagePane(Pane):
-    """The membrane's images (`images`, a list above), then the measured image's histogram and facts."""
+    """The membrane's images (`images`, a list above), then the shown image's histogram and facts.
+
+    The histogram is the exposure check: it counts the pixels inside the
+    frame once the image is cropped (the bench around the membrane would
+    only add noise), and the red bar at the right is the burnt-out ones.
+    """
 
     def __init__(
         self,
@@ -106,48 +125,60 @@ class ImagePane(Pane):
         self.images = images
         if images is not None:
             self.body.addWidget(images)
-        self.body.addWidget(PaneHeader("Signal histogram", "every pixel · log scale"))
+        self.histogram_header = PaneHeader("Exposure", "")
+        self.body.addWidget(self.histogram_header)
         self.histogram = HistogramView(HISTOGRAM_BINS)
         self.body.addWidget(self.histogram, 1)
-        self.facts = Facts()
-        self.body.addWidget(self.facts)
         self.body.addWidget(
             BioCaptionLabel(
-                "A tall red bar at the right means bands are burnt out: their true signal is "
-                "higher than the file can hold. Use a shorter exposure if you can."
+                "How many pixels have each signal. Most should sit low (the membrane), with a "
+                "tail to the right (the bands). A red bar at the far right means bands are "
+                "burnt out: their true signal is higher than the file can hold, so they can't be "
+                "measured. Use a shorter exposure if you can."
             )
         )
+        self.facts = Facts()
+        self.body.addWidget(self.facts)
 
     def refresh(self) -> None:
-        image, measured, entry = (
-            self.session.blot_image(),
-            self.session.measured(),
-            self.session.membrane.image,
-        )
-        if image is None or measured is None or entry is None:
+        m, index = self.session.membrane, self.prepared()
+        image = self.session.derive.image_at(m, index)
+        measured = self.session.derive.measured_at(m, index)
+        if image is None or measured is None:
             return
-        counts, _ = np.histogram(measured.signal, bins=HISTOGRAM_BINS, range=(0.0, 1.0))
-        saturated = int(measured.saturated.sum())
+        entry = m.images[index]
+        inside = (
+            measured.inside if measured.inside is not None else np.ones_like(measured.saturated)
+        )
+        crop = entry.crop.clipped(measured.signal.shape) if entry.crop else None
+        if crop is not None:
+            framed = np.zeros_like(inside)
+            framed[crop.y : crop.bottom, crop.x : crop.right] = True
+            inside = inside & framed
+        values = measured.signal[inside]
+        counts, _ = np.histogram(values, bins=HISTOGRAM_BINS, range=(0.0, 1.0))
+        saturated = int((measured.saturated & inside).sum())
         self.histogram.set_counts(counts.astype(float), saturated)
+        where = "inside the frame" if crop is not None else "the whole image (crop to narrow it)"
+        self.histogram_header.set_note(f"{where} · log scale")
         h, w = image.shape
         kind = "colour" if image.is_colour else "greyscale"
         channels = ", ".join(image.channel_names) if image.channel_names else "one"
+        share = 100 * saturated / max(int(inside.sum()), 1)
         self.facts.set_facts(
             [
                 ("File", entry.title),
                 ("Format", f"{image.bit_depth}-bit {kind}"),
                 ("Size", f"{w} × {h} px"),
                 ("Channels", channels),
-                (
-                    "Saturated",
-                    f"{saturated} pixels ({100 * saturated / measured.saturated.size:.2f}%)",
-                ),
+                ("Burnt out", f"{saturated} pixels ({share:.2f}%)"),
                 ("Bands", "dark on light" if measured.dark_bands else "light on dark"),
             ]
         )
 
     def show_pointer(self) -> None:
-        measured, x, y = self.session.measured(), self.pointer.x, self.pointer.y
+        m, index = self.session.membrane, self.prepared()
+        measured, x, y = self.session.derive.measured_at(m, index), self.pointer.x, self.pointer.y
         value = None
         if measured is not None and x is not None and y is not None:
             h, w = measured.signal.shape
@@ -167,6 +198,8 @@ def busiest_row(signal: np.ndarray) -> int:
 
 
 class StraightenPane(Pane):
+    """A band row magnified: tilted bands climb or fall across it; level ones sit on the line."""
+
     def __init__(self, session: BlotSession, selection: Selection, parent: QWidget | None = None):
         super().__init__(session, selection, parent)
         self.header = PaneHeader("Zoom on one band row", "the bands should sit on the line")
@@ -175,77 +208,96 @@ class StraightenPane(Pane):
         self.body.addWidget(self.loupe)
         self.body.addWidget(
             BioCaptionLabel(
-                f"The row is stretched {LOUPE_STRETCH}× in height, so a slope is easy to see."
+                f"The busiest band row, stretched {LOUPE_STRETCH}× in height so a slope is easy "
+                "to see. Level, each band is as high at its left end as at its right."
             )
         )
-        self.body.addSpacing(8)
-        self.body.addWidget(PaneHeader("Band height, lane by lane", "flat means level"))
-        self.heights = HeightsView()
-        self.body.addWidget(self.heights, 1)
+        self.facts = Facts()
+        self.body.addWidget(self.facts)
+        self.body.addStretch()
 
     def refresh(self) -> None:
-        shown, measured = shown_image(self.session), self.session.measured()
+        m, index = self.session.membrane, self.prepared()
+        shown, measured = self.prepared_display(), self.session.derive.measured_at(m, index)
         if shown is None or measured is None:
             return
         row = busiest_row(measured.signal)
         top, bottom = max(0, row - LOUPE_HALF_ROWS), row + LOUPE_HALF_ROWS
         self.loupe.set_rows(np.ascontiguousarray(shown[top:bottom]))
         self.header.set_note(f"rows {top}–{bottom} · the bands should sit on the line")
-        rows = self.session.band_table().rows
-        busiest = max(
-            rows, key=lambda r: sum(r.holds(b) for b in self.session.membrane.bands), default=None
+        o = m.images[index].orientation
+        self.facts.set_facts(
+            [
+                ("Turned", f"{o.angle:+.2f}°"),
+                ("Quarter turns", str(o.quarter_turns)),
+                ("Mirrored", "yes" if o.flip_horizontal or o.flip_vertical else "no"),
+            ]
         )
-        if busiest is None:
-            self.heights.set_offsets([])
-            return
-        positions = [
-            b.position
-            for lane in range(len(self.session.membrane.lanes))
-            for b in self.session.membrane.lane_bands(lane)
-            if busiest.holds(b)
-        ]
-        median = float(np.median(positions)) if positions else 0.0
-        self.heights.set_offsets([p - median for p in positions])
-
-    def show_pointer(self) -> None:
-        lane = self.pointed_lane()
-        self.heights.set_marker(None if lane is None else lane + 1)
 
 
 # ── Crop ─────────────────────────────────────────────────────────────────
 
 
 class CropPane(Pane):
+    """What the frame keeps; for a photo, the blot's frame beside it to match."""
+
     def __init__(self, session: BlotSession, selection: Selection, parent: QWidget | None = None):
         super().__init__(session, selection, parent)
-        self.body.addWidget(PaneHeader("What you keep", "lanes are searched for inside the frame"))
+        self.header = PaneHeader("What you keep", "lanes are searched for inside the frame")
+        self.body.addWidget(self.header)
         self.preview = QLabel()
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview.setMinimumHeight(160)
+        self.preview.setMinimumHeight(140)
         self.body.addWidget(self.preview)
+        self.blot_header = PaneHeader("The blot's frame", "frame the same part of the membrane")
+        self.body.addWidget(self.blot_header)
+        self.blot = QLabel()
+        self.blot.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.blot.setMinimumHeight(140)
+        self.body.addWidget(self.blot)
         self.facts = Facts()
         self.body.addWidget(self.facts)
         self.body.addStretch()
 
-    def refresh(self) -> None:
-        shown, entry = shown_image(self.session), self.session.membrane.image
-        if shown is None or entry is None:
-            return
-        h, w = shown.shape
-        crop = entry.crop.clipped(shown.shape) if entry.crop else None
+    def _show(self, label: QLabel, shown: np.ndarray, crop) -> tuple[int, int]:
         part = shown[crop.y : crop.bottom, crop.x : crop.right] if crop else shown
-        kept = part.shape[0] * part.shape[1]
-        image = pixmap(np.ascontiguousarray(part))
         width = max(self.width() - 24, 120)
-        self.preview.setPixmap(
-            image.scaled(width, max(self.height() // 2, 160), Qt.AspectRatioMode.KeepAspectRatio,
-                         Qt.TransformationMode.SmoothTransformation)
+        label.setPixmap(
+            pixmap(np.ascontiguousarray(part)).scaled(
+                width, max(self.height() // 3, 140), Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation)
         )  # fmt: skip
+        return part.shape[0], part.shape[1]
+
+    def refresh(self) -> None:
+        m, index = self.session.membrane, self.prepared()
+        shown = self.prepared_display()
+        if shown is None:
+            return
+        entry = m.images[index]
+        crop = entry.crop.clipped(shown.shape) if entry.crop else None
+        kept_h, kept_w = self._show(self.preview, shown, crop)
+        photo = index != m.active
+        self.header.set_note(
+            "the part lined up on the blot's frame" if photo else "lanes are searched for inside it"
+        )
+        blot, blot_entry = shown_image(self.session), m.image
+        self.blot_header.setVisible(photo)
+        self.blot.setVisible(photo)
+        if photo and blot is not None and blot_entry is not None:
+            blot_crop = blot_entry.crop.clipped(blot.shape) if blot_entry.crop else None
+            self._show(self.blot, blot, blot_crop)
+        h, w = shown.shape
         self.facts.set_facts(
             [
-                ("Kept", f"{part.shape[1]} × {part.shape[0]} px"),
-                ("Trimmed", f"{100 * (1 - kept / (h * w)):.0f}% of the image"),
-                ("Excluded", f"{len(entry.exclusions)} region(s)" if entry.exclusions else "none"),
+                ("Kept", f"{kept_w} × {kept_h} px"),
+                ("Trimmed", f"{100 * (1 - kept_w * kept_h / (h * w)):.0f}% of the image"),
+                (
+                    "Excluded",
+                    f"{len(entry.exclusions)} speck(s), filled in from their sides"
+                    if entry.exclusions
+                    else "none",
+                ),
             ]
         )
 

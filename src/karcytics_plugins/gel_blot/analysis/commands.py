@@ -7,6 +7,7 @@ change nothing returns False and records nothing.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Protocol
 
@@ -45,19 +46,44 @@ class Editor(Protocol):
 
 
 class ImageCommands:
-    """Orientation, channel, crop, contrast and excluded regions of the measured image."""
+    """Orientation, channel, crop, contrast and excluded regions of one image of the membrane.
 
-    def __init__(self, editor: Editor) -> None:
+    By default the measured image; ``MembraneImages.prepare(index)`` gives
+    the same commands for another image, so a Ponceau photo is turned,
+    straightened and cropped exactly as the blot is.
+    """
+
+    def __init__(
+        self,
+        editor: Editor,
+        index: int | None = None,
+        after: Callable[[Membrane, int], Membrane] | None = None,
+    ) -> None:
         self._editor = editor
+        self._index = index
+        self._after = after
+
+    @property
+    def index(self) -> int:
+        """Which image these commands edit."""
+        return self._editor.membrane.active if self._index is None else self._index
+
+    @property
+    def measured(self) -> bool:
+        """Whether this is the measured image (whose changes find lanes and bands again)."""
+        return self.index == self._editor.membrane.active
 
     def _entry(self) -> ImageEntry | None:
-        return self._editor.membrane.image
+        m, i = self._editor.membrane, self.index
+        return m.images[i] if 0 <= i < len(m.images) else None
 
     def _edit(self, label: str, entry: ImageEntry, redetect: bool = True) -> bool:
-        m = self._editor.membrane.with_image(entry)
-        return self._editor.commit(
-            label, self._editor.derive.after_change(m, Stage.IMAGES) if redetect else m
-        )
+        m = self._editor.membrane.with_entry(self.index, entry)
+        if redetect and self.measured:
+            m = self._editor.derive.after_change(m, Stage.IMAGES)
+        if redetect and self._after is not None:
+            m = self._after(m, self.index)
+        return self._editor.commit(label, m)
 
     def _orient(self, label: str, orientation: Orientation) -> bool:
         entry = self._entry()
@@ -70,11 +96,21 @@ class ImageCommands:
     def set_orientation(self, orientation: Orientation) -> bool:
         return self._orient("Change orientation", orientation)
 
-    def turn(self, quarter_turns: int) -> bool:
-        o = self._orientation()
-        return self._orient(
-            "Rotate 90°", replace(o, quarter_turns=(o.quarter_turns + quarter_turns) % 4)
-        )
+    def turn(self, quarter_turns: int, level: bool = False) -> bool:
+        """Turn by quarter turns (anticlockwise); with `level`, find the fine tilt again too
+        (a photo on its side shows no tilt until it is turned upright).
+        """
+        entry = self._entry()
+        if entry is None:
+            return False
+        o = entry.orientation
+        turned = replace(o, quarter_turns=(o.quarter_turns + quarter_turns) % 4, angle=0.0)
+        image = self._editor.derive.image_at(self._editor.membrane, self.index)
+        if level and image is not None:
+            turned = auto_orientation(image, replace(entry, orientation=turned))
+        elif not level:
+            turned = replace(turned, angle=o.angle)
+        return self._orient("Rotate 90°", turned)
 
     def flip(self, horizontal: bool) -> bool:
         o = self._orientation()
@@ -89,12 +125,13 @@ class ImageCommands:
         return self._orient("Invert", replace(self._orientation(), dark_bands=dark))
 
     def auto_orient(self) -> bool:
-        entry, image = self._entry(), self._editor.derive.image(self._editor.membrane)
-        return (
-            entry is not None
-            and image is not None
-            and self._orient("Auto orientation", auto_orientation(image, entry))
-        )
+        """Find the tilt (and which way the bands run) from the image itself."""
+        entry = self._entry()
+        image = self._editor.derive.image_at(self._editor.membrane, self.index)
+        if entry is None or image is None:
+            return False
+        level = replace(entry, orientation=replace(entry.orientation, angle=0.0))
+        return self._orient("Auto-straighten", auto_orientation(image, level))
 
     def set_channel(self, channel: str) -> bool:
         entry = self._entry()
@@ -112,33 +149,28 @@ class ImageCommands:
         )
 
     def exclude(self, rect: Rect) -> bool:
+        """Leave `rect` (a speck, a bubble) out: its pixels are filled from either side of it."""
         entry = self._entry()
-        if entry is None:
-            return False
-        return self._edit(
-            "Exclude region", replace(entry, exclusions=(*entry.exclusions, rect)), redetect=False
+        return entry is not None and self._edit(
+            "Exclude region", replace(entry, exclusions=(*entry.exclusions, rect))
         )
 
     def clear_exclusions(self) -> bool:
         entry = self._entry()
-        return entry is not None and self._edit(
-            "Clear exclusions", replace(entry, exclusions=()), redetect=False
+        return (
+            entry is not None
+            and bool(entry.exclusions)
+            and self._edit("Clear exclusions", replace(entry, exclusions=()))
         )
 
 
 def blot_region(m: Membrane, shape: tuple[int, ...]) -> Box:
-    """The box to find on the other image (x, y, w, h): the lanes, from the first lane's left
-    edge to the last one's right, top to bottom of the crop. Without lanes, the crop or the
-    whole image.
+    """The part of the blot another image is lined up on (x, y, w, h): the blot's crop, the
+    membrane as the user framed it, or the whole image when it isn't cropped.
     """
-    lanes = m.lanes
-    if lanes.lanes:
-        left, right = lanes.lanes[0].left, lanes.lanes[-1].right
-        return (float(left), float(lanes.top), float(right - left), float(lanes.bottom - lanes.top))
     crop = m.image.crop if m.image is not None else None
-    if crop is not None:
-        return (float(crop.x), float(crop.y), float(crop.width), float(crop.height))
-    return (0.0, 0.0, float(shape[1]), float(shape[0]))
+    c = crop.clipped(shape) if crop is not None else Rect.full(shape)
+    return (float(c.x), float(c.y), float(c.width), float(c.height))
 
 
 class MembraneImages:
@@ -233,83 +265,58 @@ class MembraneImages:
             replace(m.images[index], placement=fit_landmarks(pairs, stretch)),
         )
 
-    def orient(self, index: int, quarter_turns: int = 0, mirror: bool = False) -> bool:
-        """Turn image `index` by quarter turns (anticlockwise) or mirror it, to match the blot.
+    # ── Preparing another image, as the blot is prepared ─────────────────
 
-        Any placement it had was in its old frame, so it is lined up again from scratch.
+    def prepare(self, index: int | None) -> ImageCommands:
+        """Turn, straighten, crop, contrast and colour commands for image `index` (None: the
+        measured image, whichever it is). The blot's changes find lanes and bands again; any
+        frame change lines the other images up again from their crops (see ``refit``).
         """
-        m = self._editor.membrane
-        if index == m.active or not 0 <= index < len(m.images):
-            return False
-        entry = m.images[index]
-        o = entry.orientation
-        turned = replace(
-            entry,
-            orientation=Orientation(
-                (o.quarter_turns + quarter_turns) % 4, o.flip_horizontal != mirror, o.flip_vertical
-            ),
-            placement=None,
-        )
-        image = self._editor.derive.image_at(m, index)
-        if image is not None:  # level its bands, as the blot's are
-            turned = replace(turned, orientation=auto_orientation(image, turned))
-        return self._set("Turn the photo", index, turned)
+        return ImageCommands(self._editor, index, self.refit)
 
-    # ── Preparing the other image, as the blot is prepared ───────────────
+    def refit(self, m: Membrane, index: int) -> Membrane:
+        """`m` with image `index` lined up again after its frame changed.
 
-    def straighten(self, index: int, degrees: float) -> bool:
-        """Turn image `index` by a fine angle. An outline is fitted again from the same box;
-        matching points were clicked in the old frame, so they are dropped.
+        An image cropped to the same part of the membrane as the blot is
+        lined up from the two crops (and snapped onto the lanes); one that
+        isn't cropped yet waits. A change to the measured image refits every
+        other image that was lined up this way. Same-framing images follow
+        the blot by themselves. Points matched by hand were clicked in the
+        old frame, so an uncropped image's are dropped.
         """
-        m = self._editor.membrane
-        if index == m.active or not 0 <= index < len(m.images):
-            return False
+        if index == m.active:
+            for other in m.others():
+                placement = m.images[other].placement
+                if placement is not None and placement.method == PlaceMethod.OUTLINE:
+                    m = self._fitted(m, other)
+            return m
         entry = m.images[index]
-        turned = replace(entry, orientation=replace(entry.orientation, angle=float(degrees)))
-        placement = entry.placement
-        if placement is not None and placement.method == PlaceMethod.LANDMARKS:
-            turned = replace(turned, placement=None)
-        if not self._set("Straighten the photo", index, turned):
+        if entry.placement is not None and entry.placement.method == PlaceMethod.FRAMING:
+            return m
+        if entry.crop is None:
+            return m.with_entry(index, replace(entry, placement=None))
+        return self._fitted(m, index)
+
+    def _fitted(self, m: Membrane, index: int) -> Membrane:
+        """`m` with image `index` lined up from its crop onto the blot's region, then snapped."""
+        reference = self._editor.derive.measured(m)
+        entry = m.images[index]
+        if reference is None or entry.crop is None:
+            return m
+        crop = entry.crop
+        box = (float(crop.x), float(crop.y), float(crop.width), float(crop.height))
+        target = blot_region(m, reference.signal.shape)
+        placement = outlined(box, target)
+        m = m.with_entry(index, replace(entry, placement=placement))
+        snapped = self._snapped(m, index, target)
+        return m.with_entry(index, replace(entry, placement=snapped or placement))
+
+    def line_up(self, index: int) -> bool:
+        """Line image `index` up again from its crop (after nudges or points)."""
+        m = self._editor.membrane
+        if index == m.active or not 0 <= index < len(m.images) or m.images[index].crop is None:
             return False
-        if placement is not None and placement.box is not None:
-            self.outline(index, placement.box)
-        return True
-
-    def auto_straighten(self, index: int) -> bool:
-        m = self._editor.membrane
-        image = self._editor.derive.image_at(m, index)
-        if index == m.active or image is None:
-            return False
-        level = auto_orientation(image, replace(m.images[index], orientation=replace(
-            m.images[index].orientation, angle=0.0)))  # fmt: skip
-        return self.straighten(index, level.angle)
-
-    def crop(self, index: int, rect: Rect | None) -> bool:
-        """Show only `rect` of image `index` (the membrane in a photo); placement is unchanged."""
-        m = self._editor.membrane
-        return (
-            0 <= index < len(m.images)
-            and index != m.active
-            and self._set("Crop the photo", index, replace(m.images[index], crop=rect))
-        )
-
-    def set_display(self, index: int, display: DisplayRange) -> bool:
-        """Change how image `index` looks. Never changes a measurement."""
-        m = self._editor.membrane
-        return (
-            0 <= index < len(m.images)
-            and index != m.active
-            and self._set("Photo contrast", index, replace(m.images[index], display=display))
-        )
-
-    def set_channel(self, index: int, channel: str) -> bool:
-        """Read image `index` from `channel` (a colour photo's red, green or blue, or auto)."""
-        m = self._editor.membrane
-        return (
-            0 <= index < len(m.images)
-            and index != m.active
-            and self._set("Photo channel", index, replace(m.images[index], channel=channel))
-        )
+        return self._editor.commit("Line up from the crops", self._fitted(m, index))
 
     def outline(self, index: int, box: Box) -> bool:
         """Line image `index` up from a box drawn on it around the area the blot shows.

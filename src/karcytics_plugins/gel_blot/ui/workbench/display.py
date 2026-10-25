@@ -26,6 +26,38 @@ def shown_image(session: BlotSession) -> np.ndarray | None:
     )
 
 
+def stretched(signal: np.ndarray) -> np.ndarray:
+    """`signal` (bands positive, NaN where there is no image) spread over 0–1 by its own range.
+
+    From its median (the membrane, mostly: 0) to its 99.5th percentile (the
+    strongest bands: 1), so two images exposed differently (a chemi blot and
+    a phone photo) look alike side by side.
+    """
+    finite = signal[np.isfinite(signal)]
+    if finite.size == 0:
+        return np.zeros_like(signal)
+    low, high = np.percentile(finite, (50.0, 99.5))
+    return np.clip((np.nan_to_num(signal, nan=low) - low) / max(high - low, 1e-6), 0.0, 1.0)
+
+
+def overlay(blot: np.ndarray, other: np.ndarray, colours: bool = True) -> np.ndarray:
+    """The blot and another image lined up on it, as one RGB picture (H × W × 3, 0–1).
+
+    In colours, each is given its own contrast and its own ink: a band on
+    the blot alone shows green, one on the other image alone magenta, and
+    where both have one it is dark. So lanes and ladder that line up read
+    as grey and black; any coloured fringe shows which way it is off.
+    Without colours, the other image alone, as it would print.
+    """
+    other_ink = stretched(other)
+    if not colours:
+        grey = 1.0 - other_ink
+        return np.dstack((grey, grey, grey))
+    blot_ink = stretched(np.where(np.isfinite(other), blot, np.nan))
+    blot_ink = np.where(np.isfinite(other), blot_ink, 0.0)
+    return np.dstack((1.0 - blot_ink, 1.0 - other_ink, 1.0 - blot_ink))
+
+
 def pixmap(array: np.ndarray) -> QPixmap:
     return array_to_pixmap(array)
 

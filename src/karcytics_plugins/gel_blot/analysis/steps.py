@@ -73,8 +73,8 @@ STEPS: tuple[Step, ...] = (
          Stage.IMAGES, "Drag on the image to draw the frame · Shift + drag over dust to exclude it"),
     Step(StepId.PLACE, 0, "Line up", "Line up the other images",
          "A stain or ladder photo is used only once it sits exactly on the blot. Same-framed images "
-         "line up by themselves; for a photo, turn it to match and box the same lanes.",
-         Stage.IMAGES, "Drag a box on the photo around the lanes the dashed box marks on the blot"),
+         "line up by themselves; a photo lines up from its crop: check the overlay.",
+         Stage.IMAGES, "The overlay: dark where both agree, green or magenta where they don't"),
     Step(StepId.LANES, 1, "Find lanes", "Check the lanes",
          "Each lane should sit inside one blue frame. Drag an edge to fix it; right-click to split or merge.",
          Stage.LANES, "Drag a lane edge · right-click to split, merge or add a gap · click a lane to select it"),
@@ -235,7 +235,7 @@ def _place(s: BlotSession) -> list[Item]:
                 )
             )
         elif placement.box is not None:
-            items.append(Item(Mark.OK, f"{name}: outlined on the photo"))
+            items.append(Item(Mark.OK, f"{name}: lined up from its crop"))
         else:
             dx, dy = placement.shift
             moved = f", moved {dx:+.1f}, {dy:+.1f} px" if abs(dx) + abs(dy) >= 0.1 else ""
@@ -398,11 +398,88 @@ _CHECKLISTS: dict[StepId, Callable[[BlotSession], list[Item]]] = {
 }
 
 
-def checklist(session: BlotSession, step: StepId) -> list[Item]:
-    """What is right and what still needs the user at `step`."""
-    if session.membrane.image is None:
+def checklist(session: BlotSession, step: StepId, image: int | None = None) -> list[Item]:
+    """What is right and what still needs the user at `step`.
+
+    `image` is the other image Check image, Straighten or Crop shows, when
+    it isn't the blot (a Ponceau photo is prepared the same way).
+    """
+    m = session.membrane
+    if m.image is None:
         return [Item(Mark.WARN, "Open a blot image to start.")]
+    other = image is not None and image != m.active and 0 <= image < len(m.images)
+    if other and step in _PHOTO_CHECKLISTS:
+        assert image is not None
+        return _PHOTO_CHECKLISTS[step](session, image)
     return _CHECKLISTS[step](session)
+
+
+# ── Another image, prepared as the blot is ───────────────────────────────
+
+
+def _photo_image(s: BlotSession, i: int) -> list[Item]:
+    m = s.membrane
+    image, measured = s.derive.image_at(m, i), s.derive.measured_at(m, i)
+    if image is None or measured is None:
+        return [Item(Mark.WARN, "The image can't be read.")]
+    name = s.assay.image_name(m.images[i].role)
+    items = [
+        Item(
+            Mark.INFO,
+            f"The {name.lower()} only says how much protein each lane holds, so a phone photo "
+            "or an 8-bit file is fine.",
+        )
+    ]
+    if image.is_colour:
+        channel = m.images[i].channel
+        named = image.channel_names[int(channel)] if channel.isdigit() else "the clearest"
+        items.append(Item(Mark.OK, f"Read in {named.lower()} (Channel, to change it)"))
+    clipped = 100 * float(measured.saturated.mean())
+    items.append(
+        Item(Mark.OK, "No pixels burnt out")
+        if clipped == 0
+        else Item(Mark.INFO, f"{clipped:.2f}% of pixels burnt out")
+    )
+    return items
+
+
+def _photo_straighten(s: BlotSession, i: int) -> list[Item]:
+    o = s.membrane.images[i].orientation
+    turned = (
+        Item(Mark.OK, f"Levelled {o.angle:+.2f}°")
+        if o.angle
+        else Item(Mark.INFO, "Not levelled. Use Auto-straighten if the bands slope.")
+    )
+    return [
+        Item(
+            Mark.INFO,
+            "Turn it 90° until its lanes run up and down, with the ladder on the same side as on "
+            "the blot",
+        ),
+        turned,
+    ]
+
+
+def _photo_crop(s: BlotSession, i: int) -> list[Item]:
+    entry = s.membrane.images[i]
+    if entry.crop is None:
+        return [
+            Item(
+                Mark.WARN,
+                "Not cropped yet: frame the same part of the membrane as the blot's frame",
+            )
+        ]
+    items = [Item(Mark.OK, f"Cropped to {entry.crop.width} × {entry.crop.height} px")]
+    if entry.placement is not None:
+        items.append(Item(Mark.OK, "Lined up on the blot from the two frames: check it in Line up"))
+    return items
+
+
+_PHOTO_CHECKLISTS: dict[StepId, Callable[[BlotSession, int], list[Item]]] = {
+    StepId.IMAGE: _photo_image,
+    StepId.STRAIGHTEN: _photo_straighten,
+    StepId.CROP: _photo_crop,
+}
 
 
 def needs_attention(items: list[Item]) -> bool:

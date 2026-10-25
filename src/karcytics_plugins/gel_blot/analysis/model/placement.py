@@ -54,7 +54,7 @@ class PlaceMethod(StrEnum):
     def label(self) -> str:
         return {
             "framing": "same framing",
-            "outline": "outlined on the photo",
+            "outline": "from its crop",
             "landmarks": "matching points",
         }[self.value]
 

@@ -80,3 +80,17 @@ def test_entry_round_trip():
         path="a.tif", exposure_s=2.0, orientation=Orientation(1, True, False, 1.5, True)
     )
     assert ImageEntry.from_dict(entry.to_dict()) == entry
+
+
+def test_an_excluded_speck_is_filled_in_from_its_sides():
+    from karcytics_plugins.gel_blot.analysis.model.geometry import Rect
+    from karcytics_plugins.gel_blot.analysis.model.image import Measured, without_exclusions
+
+    signal = np.tile(np.linspace(0.2, 0.4, 20), (10, 1))  # a gentle slope left to right
+    signal[4:6, 8:11] = 1.0  # a speck, burnt out
+    saturated = signal >= 1.0
+    filled = without_exclusions(Measured(signal, saturated, True), (Rect(8, 4, 3, 2),))
+    clean = np.tile(np.linspace(0.2, 0.4, 20), (10, 1))
+    assert np.allclose(filled.signal, clean, atol=1e-9)
+    assert not filled.saturated.any()
+    assert signal[4, 9] == 1.0  # the original is left as it was

@@ -68,6 +68,8 @@ def test_the_session_straightens_the_chemi_image_and_finds_its_three_lanes(real_
     session.open_image(
         real_image(CHEMI), plan=LoadingPlan.from_rows([["Name"], ["−"], ["+"], ["Ladder"]])
     )
+    assert session.membrane.image.orientation.angle == 0.0  # found when Straighten opens
+    assert session.images.auto_orient()
     assert session.membrane.image.orientation.angle == pytest.approx(6.5, abs=0.5)
     lanes = session.membrane.lanes.lanes
     assert [lane.centre for lane in lanes] == pytest.approx((166, 297, 402), abs=20)

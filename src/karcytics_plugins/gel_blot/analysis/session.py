@@ -26,7 +26,7 @@ from karcytics_sdk.plugin.history import UndoHistory
 from .. import citations  # noqa: F401  (registers the citations the stages name)
 from . import assays
 from .assays import Assay
-from .commands import BandCommands, ImageCommands, LaneCommands, MembraneImages
+from .commands import BandCommands, LaneCommands, MembraneImages
 from .derive import REGISTRIES, Derivations, ImageLoader, method_of
 from .model.exposure import exposure_seconds
 from .model.image import BlotImage, ImageEntry, Measured, auto_orientation
@@ -48,8 +48,8 @@ class BlotSession:
         self.history.reset(self._membrane)
         self._listeners: list[Listener] = []
         self._memos: dict[str, tuple[Membrane, Any]] = {}
-        self.images = ImageCommands(self)
         self.other_images = MembraneImages(self)
+        self.images = self.other_images.prepare(None)  # the blot's
         self.lanes = LaneCommands(self)
         self.bands = BandCommands(self)
 
@@ -103,7 +103,10 @@ class BlotSession:
         choices: dict[str, tuple[str, dict[str, Any]]] | None = None,
         assay: Assay | None = None,
     ) -> None:
-        """Start a new membrane from `path`: orient it, find lanes and bands. Clears undo.
+        """Start a new membrane from `path`: find lanes and bands. Clears undo.
+
+        Only which way its bands run is read here; the tilt is found when
+        Straighten opens, so Check image shows the image as the imager saved it.
 
         `plan` is the loading plan to start with; `choices` the user's
         preferred method and parameters per family (their saved defaults);
@@ -115,7 +118,8 @@ class BlotSession:
         entry = ImageEntry(path=path, exposure_s=exposure_seconds(path))
         image = self._derive.image(Membrane(images=(entry,)))
         assert image is not None  # the membrane has an image
-        entry = replace(entry, orientation=auto_orientation(image, entry))
+        dark = auto_orientation(image, entry).dark_bands
+        entry = replace(entry, orientation=replace(entry.orientation, dark_bands=dark))
         start = Membrane(images=(entry,), plan=plan or LoadingPlan())
         choices = dict(choices or {})
         if assay is not None:

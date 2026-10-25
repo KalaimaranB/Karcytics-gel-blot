@@ -1,119 +1,58 @@
-"""The Line up step's controls: the way that fits the other image, one numbered step at a time.
+"""The Line up step's controls: the way that fits the other image.
 
 * Framed like the blot (taken on the imager without moving the membrane):
-  it lined itself up; Blend to check, nudge if needed.
-* A photo: (1) turn it until its lanes run like the blot's, (2) drag a box
-  on it around the same lanes the blot's dashed box marks, (3) check the
-  overlay. Each step ticks when done and the next one opens.
+  it lined itself up; check the overlay, nudge if needed.
+* A photo, prepared as the blot was (Check image, Straighten, Crop):
+  cropped to the same part of the membrane, it lined itself up from the
+  two crops, so this step only checks it: the two-colour overlay, a snap
+  onto the lanes, a nudge. Not cropped yet, it says so and goes there.
 * Matching points, for experts, one click away.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
-
-from karcytics_sdk.plugin import BioToggleButton
+from karcytics_sdk.plugin import BioComboBox, BioToggleButton
 from karcytics_sdk.plugin.theme_fallback import theme_manager
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QLabel, QSlider, QVBoxLayout, QWidget
 
 from ....analysis.session import BlotSession
 from ..line_up import LineUp, Mode
 from ..widgets import button, caption, row
 from ..widgets import small_button as small
 from .controls import StepControls, section
-from .photo_prep import PhotoPrep
 
 _OPACITY_STEPS = 100
-
-
-class NumberedStep(QWidget):
-    """One step of three: a number (a tick once done), a title, what to do, and its controls.
-
-    A done step folds to its title, with Change to open it again.
-    """
-
-    reopen_requested = Signal(int)
-
-    def __init__(self, number: int, title: str, text: str, *controls: QWidget) -> None:
-        super().__init__()
-        self.number = number
-        self.change = small(
-            "Change", "Open this step again", lambda: self.reopen_requested.emit(number)
-        )
-        self.badge = QLabel(str(number))
-        self.badge.setFixedSize(22, 22)
-        self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.title = QLabel(title)
-        self.title.setWordWrap(True)
-        self.text = caption(text)
-        top = QHBoxLayout()
-        top.setContentsMargins(0, 0, 0, 0)
-        top.setSpacing(8)
-        top.addWidget(self.badge)
-        top.addWidget(self.title, 1)
-        top.addWidget(self.change)
-        self.body = QWidget()
-        body = QVBoxLayout(self.body)
-        body.setContentsMargins(30, 0, 0, 0)
-        body.setSpacing(6)
-        body.addWidget(self.text)
-        for widget in controls:
-            body.addWidget(widget)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
-        layout.addLayout(top)
-        layout.addWidget(self.body)
-        self.show_state(open_=number == 1, done=False)
-
-    def show_state(self, open_: bool, done: bool) -> None:
-        """Open (its controls shown and active), done (ticked) or still to come (greyed)."""
-        self.badge.setText("✓" if done else str(self.number))
-        badge = "{ACCENT_SUCCESS}" if done else "{ACCENT_PRIMARY}" if open_ else "{BG_LIGHT}"
-        ink = "{BG_DARKEST}" if done or open_ else "{FG_SECONDARY}"
-        theme_manager.apply_style(
-            self.badge,
-            f"background: {badge}; color: {ink}; border-radius: 11px; font-weight: 700; font-size: 11px;",
-        )
-        theme_manager.apply_style(
-            self.title,
-            ("color: {FG_PRIMARY};" if open_ or done else "color: {FG_SECONDARY};")
-            + " font-weight: 600;",
-        )
-        self.body.setVisible(open_)
-        self.change.setVisible(done and not open_)
+#: What the two-colour overlay's colours mean.
+LEGEND = (
+    "<b>Dark</b>: a band in both, lined up · <b>green</b>: only on the blot · "
+    "<b>magenta</b>: only on the photo. Lined up, the lane edges and the ladder show no "
+    "coloured fringe."
+)
 
 
 class PlaceControls(StepControls):
-    """Line another image up, the way that fits it, step by step."""
+    """Line another image up, the way that fits it."""
+
+    prepare_requested = Signal(int)  # an image to crop (and straighten) first
 
     def __init__(
-        self,
-        session: BlotSession,
-        line_up: LineUp,
-        preview: Callable[[float], None],
-        parent: QWidget | None = None,
+        self, session: BlotSession, line_up: LineUp, parent: QWidget | None = None
     ) -> None:
         super().__init__(session, parent)
         self.line_up = line_up
-        self._preview = preview
         self.status = QLabel("")
         self.status.setWordWrap(True)
         self.box.addWidget(self.status)
         self.framing = self._build_framing()
         self.box.addWidget(self.framing)
-        self.outline = self._build_outline()
-        self.box.addWidget(self.outline)
+        self.crops = self._build_crops()
+        self.box.addWidget(self.crops)
         self.points = self._build_points()
         self.box.addWidget(self.points)
         self.mode_switch = BioToggleButton("")
         self.mode_switch.toggled.connect(self._switch)
         self.box.addWidget(self.mode_switch)
-        self._reopened: int | None = None  # a done step the user opened again
-        self._last_step, self._last_box = 0, None
-        for numbered in (self.turn_step, self.box_step, self.check_step):
-            numbered.reopen_requested.connect(self._reopen)
         line_up.changed.connect(self.sync)
 
     # ── Building ─────────────────────────────────────────────────────────
@@ -131,13 +70,13 @@ class PlaceControls(StepControls):
         return small(text, f"Nudge {way} one pixel", lambda: self._nudge(dx, dy))
 
     def _overlay(self) -> tuple[BioToggleButton, QSlider]:
-        blend = BioToggleButton("Show it over the blot")
-        blend.setToolTip("Lay the other image over the blot in colour, to check it lines up.")
+        blend = BioToggleButton("Show the overlay")
+        blend.setToolTip("Draw the blot and the other image together, to check they line up.")
         blend.toggled.connect(lambda on: None if self.syncing else self.line_up.set_blend(on))
         opacity = QSlider(Qt.Orientation.Horizontal)
         opacity.setRange(0, _OPACITY_STEPS)
-        opacity.setAccessibleName("How strongly the photo shows over the blot")
-        opacity.setToolTip("How strongly the photo shows over the blot")
+        opacity.setAccessibleName("Overlay strength: 0 shows the blot alone")
+        opacity.setToolTip("Overlay strength: slide left to see the blot alone")
         opacity.valueChanged.connect(
             lambda v: None if self.syncing else self.line_up.set_opacity(v / _OPACITY_STEPS)
         )
@@ -164,51 +103,74 @@ class PlaceControls(StepControls):
         layout.addWidget(self.framing_opacity)
         return holder
 
-    def _build_outline(self) -> QWidget:
+    def _build_crops(self) -> QWidget:
         holder = QWidget()
         layout = QVBoxLayout(holder)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(12)
-        self.prep = PhotoPrep(self.session, self.line_up, self._preview)
-        self.prep.cropping_changed.connect(self.line_up.set_cropping)
-        self.turn_step = NumberedStep(
-            1,
-            "Prepare the photo",
-            "As you did the blot: turn it until its lanes run up and down with the ladder on "
-            "the same side, level it, and crop it to the membrane.",
-            self.prep,
+        layout.setSpacing(8)
+        self.uncropped = QWidget()
+        first = QVBoxLayout(self.uncropped)
+        first.setContentsMargins(0, 0, 0, 0)
+        self.uncropped_text = caption("")
+        first.addWidget(self.uncropped_text)
+        first.addWidget(
             button(
-                "The photo is ready →",
-                "The photo's lanes now run like the blot's",
-                self._ready,
-            ),
+                "Prepare the photo →",
+                "Check, straighten and crop the photo, as you did the blot",
+                lambda: self.prepare_requested.emit(self.line_up.index),
+            )
         )
-        self.box_step = NumberedStep(
-            2,
-            "Box the same lanes on the photo",
-            "On the blot, the dashed box marks its lanes. On the photo, drag a box around the "
-            "same lanes: from the first lane's left edge to the last one's right edge, top to "
-            "bottom. It snaps onto the lanes by itself.",
+        layout.addWidget(self.uncropped)
+        self.check = QWidget()
+        check = QVBoxLayout(self.check)
+        check.setContentsMargins(0, 0, 0, 0)
+        check.setSpacing(6)
+        check.addWidget(
+            section(
+                "Check the overlay",
+                "The blot and the photo are drawn together, each in its own colour and contrast. "
+                "Look at the lane edges and the ladder: they show in both.",
+            )
         )
+        legend = caption(LEGEND)
+        legend.setTextFormat(Qt.TextFormat.RichText)
+        check.addWidget(legend)
         self.blend, self.opacity = self._overlay()
-        self.check_step = NumberedStep(
-            3,
-            "Check it",
-            "The photo is drawn over the blot in colour. Its lanes and ladder should sit on the "
-            "blot's. If they're a little off, snap again, nudge, or draw the box again.",
-            self.blend,
-            self.opacity,
+        self.colours = BioComboBox()
+        self.colours.setAccessibleName("How the overlay is drawn")
+        self.colours.addItem("Two colours: blot green, photo magenta", True)
+        self.colours.addItem("The photo alone, over the blot", False)
+        self.colours.currentIndexChanged.connect(
+            lambda _i: (
+                None if self.syncing else self.line_up.set_colours(self.colours.currentData())
+            )
+        )
+        check.addWidget(self.blend)
+        check.addWidget(self.colours)
+        check.addWidget(caption("Overlay strength (left: the blot alone)"))
+        check.addWidget(self.opacity)
+        check.addWidget(section("If it's a little off"))
+        check.addWidget(
+            row(
+                button("Snap to the lanes", "Fit the photo onto the blot's lanes again",
+                       self.line_up.snap),
+            )
+        )  # fmt: skip
+        check.addWidget(
             row(
                 button(
-                    "Snap to the lanes",
-                    "Fit the photo onto the blot's lanes again",
-                    self.line_up.snap,
+                    "From the crops again",
+                    "Line it up from the two crops again, forgetting nudges",
+                    self.line_up.from_crops,
                 ),
-            ),  # fmt: skip
-            self._nudges(),
+            )
         )
-        for step in (self.turn_step, self.box_step, self.check_step):
-            layout.addWidget(step)
+        check.addWidget(self._nudges())
+        check.addWidget(
+            caption("Still off? Change the photo's crop (Prepare › Crop) so it frames the same "
+                    "part of the membrane as the blot's.")
+        )  # fmt: skip
+        layout.addWidget(self.check)
         return holder
 
     def _build_points(self) -> QWidget:
@@ -258,15 +220,6 @@ class PlaceControls(StepControls):
 
     # ── Acting ───────────────────────────────────────────────────────────
 
-    def _reopen(self, number: int) -> None:
-        self._reopened = number
-        self.sync()
-
-    def _ready(self) -> None:
-        """The photo is ready: close step 1 (it may have been opened again) and go on."""
-        self._reopened = None
-        self.line_up.confirm_turn()
-
     def _framing(self) -> None:
         if self.line_up.index >= 0:
             self.session.other_images.line_up_framing(self.line_up.index)
@@ -280,13 +233,13 @@ class PlaceControls(StepControls):
         if self.syncing:
             return
         if not self.line_up.framed_alike():
-            self.line_up.set_mode(Mode.POINTS if on else Mode.OUTLINE)
+            self.line_up.set_mode(Mode.POINTS if on else Mode.CROPS)
         self.sync()
 
     # ── Showing ──────────────────────────────────────────────────────────
 
     def _way(self) -> str:
-        """How the chosen image is being lined up: "framing", "outline" or "points"."""
+        """How the chosen image is being lined up: "framing", "crops" or "points"."""
         line_up = self.line_up
         if line_up.framed_alike() and not self.mode_switch.isChecked():
             return "framing"
@@ -300,7 +253,7 @@ class PlaceControls(StepControls):
             self.setEnabled(has_other)
             way = self._way() if has_other else ""
             self.framing.setVisible(way == "framing")
-            self.outline.setVisible(way == "outline")
+            self.crops.setVisible(way == "crops")
             self.points.setVisible(way == "points")
             alike = line_up.framed_alike()
             if not alike:
@@ -313,18 +266,23 @@ class PlaceControls(StepControls):
                     else "Line it up by hand instead"
                 )
                 if alike
-                else ("Back to the box" if way == "points" else "Match points instead (expert)")
+                else (
+                    "Back to lining up from the crops"
+                    if way == "points"
+                    else "Match points instead (expert)"
+                )
             )
-            step = line_up.outline_step
-            if step != self._last_step or line_up.outlined_box() != self._last_box:
-                self._reopened = None  # moved on: the step the user opened again is done
-            self._last_step, self._last_box = step, line_up.outlined_box()
-            shown = self._reopened or step
-            for numbered in (self.turn_step, self.box_step, self.check_step):
-                numbered.show_state(open_=numbered.number == shown, done=numbered.number < step)
+            placed = line_up.placement() is not None
+            self.uncropped.setVisible(not placed)
+            self.check.setVisible(placed)
+            name = line_up.image_name()
+            self.uncropped_text.setText(
+                f"Prepare the {name} as you did the blot: check it, straighten it, then crop it "
+                "to the same part of the membrane as the blot's frame. The two frames line it "
+                "up by themselves."
+            )
+            self.colours.setCurrentIndex(0 if line_up.colours else 1)
             self.waiting.setText(line_up.waiting_for if has_other else "")
-            self.prep.sync()
-            self.prep.crop.setChecked(line_up.cropping)
             self.stretch.setChecked(line_up.stretch)
             opacity = round(line_up.opacity * _OPACITY_STEPS)
             for blend, slider in (

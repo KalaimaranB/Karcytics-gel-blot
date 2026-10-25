@@ -1,9 +1,9 @@
 """LineUp: which other image is being lined up, and how.
 
-A photo framed unlike the blot is lined up in three steps (``OUTLINE``):
-turn it until its lanes run like the blot's (it is straightened at each
-turn), draw a box on it around the same lanes the blot's lane box marks,
-then check the overlay. The box snaps onto the lanes by itself.
+A photo framed unlike the blot (``CROPS``) is prepared as the blot is, in
+Check image, Straighten and Crop; cropped to the same part of the
+membrane, it lines itself up from the two crops and snaps onto the lanes.
+Line up is then only a check: the two-colour overlay, a snap, a nudge.
 
 ``POINTS`` is the expert's way: a pair is a click on the blot and a click
 on the same spot in the other image, in either order. From the second pair
@@ -19,17 +19,16 @@ from enum import StrEnum
 import numpy as np
 from PySide6.QtCore import QObject, Signal
 
-from ...analysis.model.geometry import Rect
-from ...analysis.model.placement import Box, Pair, Placement, PlaceMethod, pairs_needed
+from ...analysis.model.placement import Pair, Placement, PlaceMethod, pairs_needed
 from ...analysis.session import BlotSession
 
 Point = tuple[float, float]
-#: How strongly the other image is drawn over the blot, at first.
-OPACITY = 0.6
+#: How strongly the overlay is drawn over the blot, at first.
+OPACITY = 1.0
 
 
 class Mode(StrEnum):
-    OUTLINE = "outline"  # turn, box the lanes, check
+    CROPS = "crops"  # from the two crops, then checked
     POINTS = "points"  # matching points, pair by pair
 
 
@@ -44,11 +43,10 @@ class LineUp(QObject):
         self.on_blot: Point | None = None  # half a pair, waiting for its partner
         self.on_image: Point | None = None
         self.stretch = False
-        self.blend = False
-        self.mode = Mode.OUTLINE
+        self.blend = True  # the overlay shows as soon as the image is lined up
+        self.mode = Mode.CROPS
         self.opacity = OPACITY
-        self.turned = False  # the user said the photo is ready: turned, level, cropped
-        self.cropping = False  # a drag on the photo draws its crop, not the lanes box
+        self.colours = True  # the overlay in two colours (False: the other image alone)
 
     # ── Which image ──────────────────────────────────────────────────────
 
@@ -63,9 +61,7 @@ class LineUp(QObject):
         self.pairs = list(placement.pairs) if placement else []
         self.stretch = bool(placement and placement.stretch and placement.pairs)
         self.on_blot = self.on_image = None
-        self.mode = Mode.POINTS if placement and placement.pairs else Mode.OUTLINE
-        self.turned = placement is not None
-        self.blend = placement is not None
+        self.mode = Mode.POINTS if placement and placement.pairs else Mode.CROPS
         self.changed.emit()
 
     def sync(self) -> None:
@@ -82,43 +78,22 @@ class LineUp(QObject):
         m = self.session.membrane
         return m.images[self.index].placement if 0 <= self.index < len(m.images) else None
 
-    # ── Outline: turn, box, check ────────────────────────────────────────
+    # ── From the crops: check, snap ──────────────────────────────────────
 
     def set_mode(self, mode: Mode) -> None:
         self.mode = mode
         self.changed.emit()
 
-    def turn(self, quarter_turns: int = 0, mirror: bool = False) -> None:
-        """Turn the photo a quarter (or mirror it); it is straightened and must be boxed again."""
+    def cropped(self) -> bool:
+        """Whether the chosen image is cropped (so it can line itself up from its crop)."""
+        m = self.session.membrane
+        return 0 <= self.index < len(m.images) and m.images[self.index].crop is not None
+
+    def from_crops(self) -> None:
+        """Line the image up from the two crops again (after nudges or matching points)."""
         if self.index >= 0:
-            self.session.other_images.orient(self.index, quarter_turns, mirror)
             self.pairs, self.on_blot, self.on_image = [], None, None
-            self.turned = False
-            self.blend = False
-        self.changed.emit()
-
-    def confirm_turn(self) -> None:
-        self.turned = True
-        self.cropping = False
-        self.changed.emit()
-
-    def set_cropping(self, cropping: bool) -> None:
-        self.cropping = cropping
-        self.changed.emit()
-
-    def crop(self, box: Box) -> None:
-        """Frame the photo to `box` (its pixels): only the view, never the placement."""
-        if self.index >= 0 and box[2] > 1 and box[3] > 1:
-            x, y, w, h = (int(round(v)) for v in box)
-            self.session.other_images.crop(self.index, Rect(x, y, w, h))
-        self.cropping = False
-        self.changed.emit()
-
-    def outline(self, box: Box) -> None:
-        """Line the photo up from `box` (its pixels) around the same lanes as on the blot."""
-        if self.index >= 0 and box[2] > 1 and box[3] > 1:
-            self.turned = True
-            self.session.other_images.outline(self.index, box)
+            self.session.other_images.line_up(self.index)
             self.blend = True
         self.changed.emit()
 
@@ -131,17 +106,9 @@ class LineUp(QObject):
         self.opacity = opacity
         self.changed.emit()
 
-    @property
-    def outline_step(self) -> int:
-        """Which of the three outline steps is open: 1 turn, 2 box, 3 check."""
-        placement = self.placement()
-        if placement is not None:
-            return 3
-        return 2 if self.turned else 1
-
-    def outlined_box(self) -> Box | None:
-        placement = self.placement()
-        return placement.box if placement is not None else None
+    def set_colours(self, colours: bool) -> None:
+        self.colours = colours
+        self.changed.emit()
 
     def to_blot(self, x: float, y: float) -> Point | None:
         """A point of the other image on the blot, once it is lined up."""
@@ -187,12 +154,10 @@ class LineUp(QObject):
     @property
     def waiting_for(self) -> str:
         """What to do next, in words."""
-        if self.mode == Mode.OUTLINE:
-            return {
-                1: "Turn the photo until its lanes run up and down like the blot's",
-                2: "On the photo, drag a box around the same lanes as the box on the blot",
-                3: "Check the overlay: the photo's lanes and ladder should sit on the blot's",
-            }[self.outline_step]
+        if self.mode == Mode.CROPS:
+            if self.placement() is None:
+                return f"Crop the {self.image_name()} to the same part of the membrane as the blot"
+            return "Check the overlay: dark where both agree; green or magenta edges show it's off"
         pair = len(self.pairs) + 1
         if self.on_blot and not self.on_image:
             return f"Pair {pair}: now click the same point on the {self.image_name()} (right)"

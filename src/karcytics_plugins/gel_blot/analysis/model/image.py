@@ -10,7 +10,7 @@ session caches the result.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -222,6 +222,31 @@ def measure(image: BlotImage, entry: ImageEntry) -> Measured:
     mask = entry.orientation.apply(clipped.astype(np.float64), fill=0.0, order=0) > 0.5
     inside = entry.orientation.apply(np.ones(grey.shape), fill=0.0, order=0) > 0.5
     return Measured(signal=np.clip(sig, 0.0, 1.0), saturated=mask, dark_bands=dark, inside=inside)
+
+
+def without_exclusions(measured: Measured, rects: tuple[Rect, ...]) -> Measured:
+    """`measured` with each excluded rectangle filled in from its sides, row by row.
+
+    A speck or bubble is replaced by a straight line between the pixels just
+    left and right of it on each row, so a speck on a band is filled with
+    band and one on the membrane with membrane, and nothing in it is
+    counted. Its pixels no longer count as saturated either.
+    """
+    if not rects:
+        return measured
+    sig, sat = measured.signal.copy(), measured.saturated.copy()
+    h, w = sig.shape
+    for rect in rects:
+        r = rect.clipped((h, w))
+        if r.width <= 0 or r.height <= 0:
+            continue
+        left, right = max(r.x - 1, 0), min(r.right, w - 1)
+        rows = slice(r.y, r.bottom)
+        a, b = sig[rows, left], sig[rows, right]
+        t = (np.arange(r.x, r.right) - left) / max(right - left, 1)
+        sig[rows, r.x : r.right] = a[:, None] + (b - a)[:, None] * t[None, :]
+        sat[rows, r.x : r.right] = False
+    return replace(measured, signal=sig, saturated=sat)
 
 
 #: Largest tilt looked for when straightening automatically, in degrees.

@@ -12,7 +12,6 @@ from karcytics_sdk.plugin import BioMenu
 from karcytics_sdk.plugin.dialogs import get_double, get_text
 from PySide6.QtCore import QObject, QPoint, Signal
 
-from ...analysis.commands import blot_region
 from ...analysis.groups import group_summary
 from ...analysis.model.bands import Band, Target, TargetRole
 from ...analysis.model.geometry import Rect
@@ -21,8 +20,9 @@ from ...analysis.session import BlotSession
 from ...analysis.steps import BY_ID, Step, StepId
 from .bench.bench import Bench
 from .bench.blot_canvas import Tool
-from .display import display_image
+from .display import display_image, overlay
 from .line_up import LineUp, Mode
+from .prepare_order import PREPARE_STEPS
 
 #: A click this close (rows) to a band selects it.
 BAND_PICK_PX = 6
@@ -39,7 +39,8 @@ class BenchPresenter(QObject):
         self._session = session
         self._bench = bench
         self._line_up = line_up
-        self._shown_path = ""
+        self._shown: tuple = ()
+        self._levelled: set[str] = set()  # images straightened automatically already
         self._step: Step = BY_ID[StepId.IMAGE]
         canvas = bench.canvas
         canvas.lane_clicked.connect(self._on_lane_clicked)
@@ -63,6 +64,7 @@ class BenchPresenter(QObject):
         bench.targets.name_requested.connect(self.name_target)
         bench.samples.plan_edited.connect(lambda plan: session.set_plan(plan))
         bench.selection.changed.connect(self._show_selection)
+        bench.selection.subject_changed.connect(self._subject_changed)
 
     # ── Step ─────────────────────────────────────────────────────────────
 
@@ -75,8 +77,42 @@ class BenchPresenter(QObject):
             self._bench.canvas.show_target(None)
         if step.id == StepId.PLACE and self._line_up.index not in self._session.membrane.others():
             self._line_up.choose(-1)
+        if step.id == StepId.STRAIGHTEN:
+            self.level_once()
+        self._show_image()
         self._fit_to_crop()
         self.hint.emit(step.hint)
+        self._show_selection()
+
+    @property
+    def prepared(self) -> int:
+        """The image the canvas shows: the one being prepared in Prepare, else the blot."""
+        m, chosen = self._session.membrane, self._bench.selection.subject
+        if self._step.id in PREPARE_STEPS and chosen is not None and 0 <= chosen < len(m.images):
+            return chosen
+        return m.active
+
+    def level_once(self) -> None:
+        """Straighten the prepared image automatically the first time Straighten shows it."""
+        m = self._session.membrane
+        index = self.prepared
+        if not 0 <= index < len(m.images):
+            return
+        entry = m.images[index]
+        if entry.path in self._levelled:
+            return
+        self._levelled.add(entry.path)
+        if entry.orientation.angle == 0.0:
+            self._session.other_images.prepare(index).auto_orient()
+
+    def forget_levelled(self) -> None:
+        """A new blot: straighten its images automatically again when Straighten opens."""
+        self._levelled.clear()
+
+    def _subject_changed(self) -> None:
+        if self._step.id == StepId.STRAIGHTEN:
+            self.level_once()
+        self._show_image()
         self._show_selection()
 
     def _fit_to_crop(self) -> None:
@@ -87,31 +123,40 @@ class BenchPresenter(QObject):
 
     def preview_angle(self, degrees: float) -> None:
         """Turn the shown image to `degrees` at once, before the straighten is applied."""
-        entry = self._session.membrane.image
-        if entry is not None:
-            self._bench.canvas.preview_rotation(degrees - entry.orientation.angle)
+        m, index = self._session.membrane, self.prepared
+        if 0 <= index < len(m.images):
+            self._bench.canvas.preview_rotation(degrees - m.images[index].orientation.angle)
 
     # ── Redrawing ────────────────────────────────────────────────────────
 
     def refresh(self, changed: set[Stage]) -> None:
-        session, bench = self._session, self._bench
-        m = session.membrane
-        if m.image is None:
+        if self._session.membrane.image is None:
             return
-        if Stage.IMAGES in changed or self._shown_path != m.image.path:
-            measured = session.measured()
-            if measured is not None:
-                same = self._shown_path == m.image.path
-                shown = display_image(
-                    measured.signal, measured.dark_bands, m.image.display.low, m.image.display.high
-                )
-                bench.canvas.show_image(shown, measured.saturated, keep_view=same)
-                bench.ruler.set_image_height(int(measured.signal.shape[0]))
-                self._shown_path = m.image.path
-        bench.canvas.show_regions(m.image.crop, m.image.exclusions)
+        self._show_image()
         self._fit_to_crop()
         self._keep_selection_valid()
         self._show_selection()
+
+    def _show_image(self) -> None:
+        """Draw the prepared image (the blot outside Prepare), if it changed, and its frame."""
+        session, bench = self._session, self._bench
+        m, index = session.membrane, self.prepared
+        if not 0 <= index < len(m.images):
+            return
+        entry = m.images[index]
+        key = (index, entry.path, entry.channel, entry.orientation, entry.display, entry.exclusions)
+        if key != self._shown:
+            measured = session.derive.measured_at(m, index)
+            if measured is None:
+                return
+            same = bool(self._shown) and self._shown[:2] == key[:2]
+            shown = display_image(
+                measured.signal, measured.dark_bands, entry.display.low, entry.display.high
+            )
+            bench.canvas.show_image(shown, measured.saturated, keep_view=same)
+            bench.ruler.set_image_height(int(measured.signal.shape[0]))
+            self._shown = key
+        bench.canvas.show_regions(entry.crop, entry.exclusions)
 
     def _keep_selection_valid(self) -> None:
         m, selection = self._session.membrane, self._bench.selection
@@ -142,8 +187,10 @@ class BenchPresenter(QObject):
         pane = bench.pane
         if pane is not None:
             pane.refresh()
+        if self._step.id in PREPARE_STEPS:
+            bench.subject.refresh()
         if self._step.id == StepId.IMAGE:
-            bench.image_list.refresh()
+            bench.image_list.refresh(self.prepared)
         elif self._step.id == StepId.PLACE:
             self._show_line_up()
         if self._step.id == StepId.LANES:
@@ -195,28 +242,28 @@ class BenchPresenter(QObject):
         return Tool.POINT if self._line_up.mode == Mode.POINTS else Tool.SELECT
 
     def _show_line_up(self) -> None:
-        """The box to find (or the landmarks) on the blot, the other image's pane, the blend."""
+        """The landmarks on the blot, the other image's pane, and the two-colour overlay."""
         if self._step.id != StepId.PLACE:
             return
         line_up, canvas = self._line_up, self._bench.canvas
         canvas.set_tool(self._line_up_tool())
-        outline = line_up.mode == Mode.OUTLINE and line_up.index >= 0
-        measured = self._session.measured()
-        target = (
-            blot_region(self._session.membrane, measured.signal.shape)
-            if outline and measured is not None
-            else None
-        )
-        canvas.show_target(target, "find these lanes on the photo" if target else "")
+        canvas.show_target(None)
+        points = line_up.mode == Mode.POINTS and line_up.index >= 0
         waiting = line_up.on_blot is not None and line_up.on_image is None
-        canvas.show_points([] if outline else line_up.blot_points(), pending=waiting)
+        canvas.show_points(line_up.blot_points() if points else [], pending=waiting)
         canvas.set_blend_opacity(line_up.opacity)
+        session = self._session
         placed = (
-            self._session.derive.placed(self._session.membrane, line_up.index)
+            session.derive.placed(session.membrane, line_up.index)
             if line_up.blend and line_up.index >= 0
             else None
         )
-        canvas.show_blend(placed.signal if placed is not None else None)
+        measured = session.measured()
+        canvas.show_overlay(
+            overlay(measured.signal, placed.signal, line_up.colours)
+            if placed is not None and measured is not None
+            else None
+        )
         self._bench.place.refresh()
         self.hint.emit(line_up.waiting_for if line_up.index >= 0 else self._step.hint)
 
@@ -270,10 +317,11 @@ class BenchPresenter(QObject):
             self._session.bands.remove(band.lane, band.position, tolerance=0)
 
     def _on_rect(self, tool: Tool, rect: Rect) -> None:
+        image = self._session.other_images.prepare(self.prepared)
         if tool == Tool.CROP:
-            self._session.images.crop(rect)
+            image.crop(rect)
         elif tool == Tool.EXCLUDE:
-            self._session.images.exclude(rect)
+            image.exclude(rect)
         self.rect_tool_used.emit()
 
     def _on_pointer(self) -> None:

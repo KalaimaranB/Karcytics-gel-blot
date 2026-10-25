@@ -41,6 +41,7 @@ from .panes import (
 )
 from .selection import Selection
 from .side_views import SizeRuler, TargetColumn
+from .subject_bar import SubjectBar
 
 GESTURES = (
     ("Click", "Select a lane or band"),
@@ -55,6 +56,7 @@ GESTURES = (
     ("?", "Show or hide this card"),
 )
 
+_PREPARE_STEPS = {StepId.IMAGE, StepId.STRAIGHTEN, StepId.CROP}
 _TARGET_STEPS = {StepId.BANDS, StepId.PROTEINS, StepId.SIZES, StepId.NORMALISE}
 _PANE_WIDTH = 330
 
@@ -73,6 +75,7 @@ class Bench(QWidget):
         self.axis = LaneAxis(self.canvas, self.selection.pointer, self)
         self.canvas.view_changed.connect(self.axis.changed)
         self.header = PlanHeader(self.axis)
+        self.subject = SubjectBar(session, self.selection)
         self.ruler = SizeRuler(self.axis)
         self.targets = TargetColumn(self.axis)
         self.strip = ResultsStrip(self.axis)
@@ -112,6 +115,7 @@ class Bench(QWidget):
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(0)
         grid.addWidget(self.header, 0, 0, 1, 2)
+        grid.addWidget(self.subject, 0, 0, 1, 3)
         grid.addWidget(self.ruler, 1, 0)
         grid.addWidget(self.canvas, 1, 1)
         grid.addWidget(self.targets, 1, 2)
@@ -132,6 +136,9 @@ class Bench(QWidget):
         at = step.index
         lanes_on = at >= BY_ID[StepId.LANES].index
         self.header.setVisible(lanes_on)
+        self.subject.setVisible(step.id in _PREPARE_STEPS)
+        if step.id in _PREPARE_STEPS:
+            self.subject.refresh()
         self.targets.setVisible(step.id in _TARGET_STEPS)
         strip = {StepId.LANES: self.columns, StepId.NORMALISE: self.strip}.get(step.id)
         self.strips.setVisible(strip is not None)
@@ -146,4 +153,4 @@ class Bench(QWidget):
         self.canvas.show_level_guides(step.id == StepId.STRAIGHTEN)
         if step.id != StepId.PLACE:
             self.canvas.show_points([])
-            self.canvas.show_blend(None)
+            self.canvas.show_overlay(None)
