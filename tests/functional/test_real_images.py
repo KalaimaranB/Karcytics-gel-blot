@@ -74,3 +74,18 @@ def test_the_session_straightens_the_chemi_image_and_finds_its_three_lanes(real_
     lanes = session.membrane.lanes.lanes
     assert [lane.centre for lane in lanes] == pytest.approx((166, 297, 402), abs=20)
     assert lanes[2].width == min(lane.width for lane in lanes)
+
+
+def test_a_frame_cut_close_to_the_lanes_still_finds_three_lanes(real_image):
+    """A tight crop once halved the pitch (a dip inside each lane's top) and split every lane in
+    two; the user's own frame, read off their screenshot.
+    """
+    from karcytics_plugins.gel_blot.analysis.model.geometry import Rect
+    from karcytics_plugins.gel_blot.analysis.session import BlotSession
+
+    session = BlotSession()
+    session.open_image(real_image(CHEMI))
+    session.images.auto_orient()
+    session.images.crop(Rect(103, 121, 358, 526))
+    lanes = session.membrane.lanes.lanes
+    assert [lane.centre for lane in lanes] == pytest.approx((185, 298, 403), abs=20)

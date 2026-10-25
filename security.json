@@ -25,7 +25,7 @@
         "src/karcytics_plugins/gel_blot/analysis/groups.py": "50397254346ee7862fd38b96e5fbd7e554b92ec3eef1319794da63e83f792a87",
         "src/karcytics_plugins/gel_blot/analysis/image_utils.py": "e8c35c908cead4c3d4e5080577c7959aad7fced5783c1afa26ebb05be77c7648",
         "src/karcytics_plugins/gel_blot/analysis/lane_detection.py": "fe027b54d2c479e0ef325406b79661a8f50fdf9a62ac1a771f503c8413f7ad5c",
-        "src/karcytics_plugins/gel_blot/analysis/lane_finding.py": "d91d1fd99b6e8638ef9420b9c95ef9e259094f7c7f2f0de64574046ae71646fb",
+        "src/karcytics_plugins/gel_blot/analysis/lane_finding.py": "c64f5d01d8c5f30fa09bbaaf20b8e0724b9ce3840d3f78683940eec0cdfd0bcb",
         "src/karcytics_plugins/gel_blot/analysis/model/__init__.py": "2c161f4de519c0c20f210cbacb04ad6e3a03998a4177f50210e8354ca5b29eeb",
         "src/karcytics_plugins/gel_blot/analysis/model/bands.py": "483d242e5998316dc0060d181ff92357a7cf8b98bcf9c75f91f8a2ca13038e1d",
         "src/karcytics_plugins/gel_blot/analysis/model/exposure.py": "4f77f4d15ae0dcf1b9bdbfb9f990d8ca70f1a1ec26376251f1adac36dc2bf37f",

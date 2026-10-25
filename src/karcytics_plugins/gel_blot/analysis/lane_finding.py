@@ -6,7 +6,9 @@
    membrane (which otherwise reads as a lane); then the profile minus its
    morphological opening keeps hills up to about a lane pitch wide.
 3. **Pitch.** The comb's spacing is the first peak of the profile's
-   autocorrelation, so faint lanes are found from where the strong ones are.
+   autocorrelation where the shifted profile matches itself (positive), so
+   faint lanes are found from where the strong ones are, and a dip inside
+   each lane's top (a peak at half the pitch, but negative) is no pitch.
 4. **Lanes.** With a count, the most prominent hills at least half a pitch
    apart. Without one, the clearly strong hills, then any comb positions
    between and beside them whose hill stands above the noise.
@@ -30,6 +32,7 @@ from .baselines import als_baseline
 ROW_BACKGROUND_PERCENTILE = 10
 _SMOOTH_PX = 2.0
 _MIN_PITCH_PX = 12
+_ALIKE = 0.0  # at the pitch, the profile must look like itself shifted (a positive correlation)
 _TREND_SHARE = 8  # a trend spans more than this share of the width (as a smoothing σ)
 _WINDOW_PER_PITCH = 1.3  # the opening's width, in pitches: wider than a lane, narrower than two
 _STRONG = 0.25  # without a count, hills this share of the strongest are lanes for certain
@@ -62,8 +65,14 @@ def lane_pitch(profile: NDArray[np.float64]) -> int | None:
     if auto[0] <= 0:
         return None
     auto = auto / auto[0]
-    peaks, _ = find_peaks(auto[_MIN_PITCH_PX : len(auto) // 2], prominence=0.05)
-    return int(peaks[0] + _MIN_PITCH_PX) if len(peaks) else None
+    # Lanes repeat, so at the pitch the profile matches itself shifted: a positive correlation.
+    # A dip inside each lane's top makes a peak at about half the pitch, but there the shifted
+    # profile runs against itself (negative): skip those. A tight crop holds few lanes, so look
+    # up to 80% of the width.
+    search = auto[_MIN_PITCH_PX : max(int(len(auto) * 0.8), _MIN_PITCH_PX + 3)]
+    peaks, _ = find_peaks(search, prominence=0.05)
+    alike = [int(p) for p in peaks if search[p] > _ALIKE]
+    return alike[0] + _MIN_PITCH_PX if alike else None
 
 
 def top_hat(profile: NDArray[np.float64], window: int) -> NDArray[np.float64]:
