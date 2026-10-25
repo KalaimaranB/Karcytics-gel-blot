@@ -22,7 +22,7 @@ from ....analysis.model.plan import LaneKind
 from ....analysis.session import BlotSession
 from ..display import display_image, pixmap, shown_image
 from ..widgets import ComingCard, Facts, PaneHeader, Placeholder, fit_rows, make_table, table_cell
-from .charts import AcrossView, HistogramView, LoadingView, LoupeView
+from .charts import DownLaneView, HistogramView, LoadingView, LoupeView
 from .lane_axis import LaneAxis
 from .selection import Selection
 from .side_views import LaneTraceView
@@ -30,7 +30,6 @@ from .side_views import LaneTraceView
 HISTOGRAM_BINS = 64
 LOUPE_HALF_ROWS = 14  # rows above and below the band row the loupe shows
 LOUPE_STRETCH = 3  # the loupe's vertical magnification
-ACROSS_PAD = 10  # columns shown either side of the lane in the across-lane profile
 
 
 class Pane(QWidget):
@@ -308,23 +307,27 @@ class CropPane(Pane):
 class LanesPane(Pane):
     def __init__(self, session: BlotSession, selection: Selection, parent: QWidget | None = None):
         super().__init__(session, selection, parent)
-        self.body.addWidget(PaneHeader("Lanes found", "edges in pixels · drag them on the blot"))
-        self.table = make_table(["Lane", "Left", "Right", "Width"])
+        self.body.addWidget(
+            PaneHeader("Lanes found", "all one width · drag an edge on the blot to change it")
+        )
+        self.table = make_table(["Lane", "Left", "Right", "Centre"])
         self.table.cellClicked.connect(lambda r, _c: self.selection.select(r, None))
         self.link_rows(self.table, lambda r: r)
         self.body.addWidget(self.table)
-        self.across_header = PaneHeader("Across the lane", "")
+        self.down_header = PaneHeader("Down the lane", "")
         self.body.addSpacing(6)
-        self.body.addWidget(self.across_header)
-        self.across = AcrossView()
-        self.across.pointed.connect(
-            lambda x: self.pointer.point(x, None) if x is not None else self.pointer.clear()
+        self.body.addWidget(self.down_header)
+        self.down = DownLaneView()
+        self.down.pointed.connect(
+            lambda y: self.pointer.point(None, y) if y is not None else self.pointer.clear()
         )
-        self.body.addWidget(self.across, 1)
+        self.body.addWidget(self.down, 1)
         self.body.addWidget(
             BioCaptionLabel(
-                "The dashed edges should sit where the signal falls back to the background, "
-                "not inside the band. Click another lane to check it."
+                "The lane's signal from top to bottom: each band is a peak (the bands found are "
+                "dashed). A lane that holds its bands shows clean peaks; one cut too narrow or "
+                "spilling into the next lane shows them low or doubled. Click another lane to "
+                "check it."
             )
         )
 
@@ -334,7 +337,7 @@ class LanesPane(Pane):
         self.table.setRowCount(len(lanes))
         for r, lane in enumerate(lanes):
             for c, text in enumerate(
-                (m.plan.lane_name(r), str(lane.left), str(lane.right), str(lane.width))
+                (m.plan.lane_name(r), str(lane.left), str(lane.right), f"{lane.centre:.0f}")
             ):
                 self.table.setItem(r, c, table_cell(text, number=c > 0))
         fit_rows(self.table)
@@ -343,22 +346,19 @@ class LanesPane(Pane):
         )
         measured = self.session.measured()
         if measured is None or not lanes or selected >= len(lanes):
-            self.across.set_profile(np.zeros(0), 0, (0, 0))
+            self.down.set_profile(np.zeros(0), 0, [])
             return
         self.table.selectRow(selected)
-        lane = lanes[selected]
-        left, right = (
-            max(0, lane.left - ACROSS_PAD),
-            min(measured.signal.shape[1], lane.right + ACROSS_PAD),
-        )
-        values = measured.signal[m.lanes.top : m.lanes.bottom, left:right].mean(axis=0)
-        self.across.set_profile(values, left, (lane.left, lane.right))
-        self.across_header.title.setText(f"Across {m.plan.lane_name(selected)}")
-        self.across_header.set_note("signal from left to right · the frame's edges are dashed")
+        lane, top, bottom = lanes[selected], m.lanes.top, m.lanes.bottom
+        values = measured.signal[top:bottom, lane.left : lane.right].mean(axis=1)
+        bands = [float(b.position) for b in m.lane_bands(selected)]
+        self.down.set_profile(values, top, bands)
+        self.down_header.title.setText(f"Down {m.plan.lane_name(selected)}")
+        self.down_header.set_note(f"{lane.width} px wide · top to bottom")
         self.show_pointer()
 
     def show_pointer(self) -> None:
-        self.across.set_marker(self.pointer.x)
+        self.down.set_marker(self.pointer.y)
         self.mark_rows(self.table)
 
 

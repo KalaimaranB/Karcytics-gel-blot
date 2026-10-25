@@ -422,7 +422,11 @@ class LaneCommands:
         )
 
     def set(self, lanes: LaneGeometry, label: str = "Edit lanes") -> bool:
+        """Use `lanes`, every one as wide as the others (lanes are compared, so each is
+        measured over the same width).
+        """
         m = self._editor.membrane
+        lanes = lanes.uniform()
         if lanes == m.lanes:
             return False
         # The user's bands follow their lane by where it is, not by its number.
@@ -448,7 +452,12 @@ class LaneCommands:
         return self.set(self._editor.membrane.lanes.remove(index), "Remove lane")
 
     def move_edge(self, index: int, side: str, x: int) -> bool:
-        return self.set(self._editor.membrane.lanes.move_edge(index, side, x), "Move lane edge")
+        """Drag one lane's edge: that lane's other edge stays, and every lane takes its width."""
+        return self.set(self._editor.membrane.lanes.resized(index, side, x), "Lane width")
+
+    def set_width(self, width: int) -> bool:
+        """Make every lane `width` columns wide, about its centre."""
+        return self.set(self._editor.membrane.lanes.with_width(width), "Lane width")
 
 
 class BandCommands:

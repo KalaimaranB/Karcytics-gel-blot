@@ -98,6 +98,50 @@ class LaneGeometry:
                 return i
         return None
 
+    @property
+    def width(self) -> int:
+        """The lanes' common width (their median, should they differ)."""
+        widths = sorted(lane.width for lane in self.lanes)
+        return widths[len(widths) // 2] if widths else 0
+
+    def with_width(self, width: int, right: int | None = None) -> LaneGeometry:
+        """Every lane `width` columns wide, centred where it was.
+
+        Lanes are compared lane by lane, so each is measured over the same
+        width (the band boxes are as wide as each other). The width never
+        lets two lanes overlap, and lanes stay inside 0 … `right`.
+        """
+        if not self.lanes:
+            return self
+        centres = [lane.centre for lane in self.lanes]
+        pitch = min((b - a for a, b in zip(centres, centres[1:], strict=False)), default=width)
+        width = max(MIN_LANE_WIDTH, min(int(width), int(pitch)))
+        lanes = []
+        for centre in centres:
+            left = int(round(centre - width / 2))
+            left = max(0, left if right is None else min(left, right - width))
+            lanes.append(Lane(left, left + width))
+        return replace(self, lanes=tuple(lanes))
+
+    def resized(self, index: int, side: str, x: int) -> LaneGeometry:
+        """Lane `index`'s ``"left"`` or ``"right"`` edge dragged to `x`, its other edge kept;
+        every other lane takes its new width, about its own centre.
+        """
+        if not 0 <= index < len(self.lanes) or side not in ("left", "right"):
+            return self
+        lane = self.lanes[index]
+        width = abs((lane.right if side == "left" else lane.left) - x)
+        if width < MIN_LANE_WIDTH:
+            return self
+        moved = Lane(x, lane.right) if side == "left" else Lane(lane.left, x)
+        lanes = list(self.lanes)
+        lanes[index] = moved
+        return replace(self, lanes=tuple(lanes)).with_width(width)
+
+    def uniform(self) -> LaneGeometry:
+        """Every lane as wide as the median lane."""
+        return self.with_width(self.width)
+
     # ── Edits ────────────────────────────────────────────────────────────
 
     def _with(self, lanes: list[Lane]) -> LaneGeometry:

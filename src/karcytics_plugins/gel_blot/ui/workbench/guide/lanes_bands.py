@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from ....analysis.model.bands import Target, TargetRole
+from ....analysis.model.geometry import MIN_LANE_WIDTH
 from ....analysis.model.plan import LoadingPlan
 from ....analysis.session import BlotSession
 from ..widgets import ComingCard, button, row
@@ -51,11 +52,30 @@ class LaneControls(StepControls):
                 button("Find lanes again", "Find the lanes from scratch", session.lanes.find),
             )
         )
+        self.box.addWidget(
+            section(
+                "Lane width",
+                "Every lane is the same width, so each band is measured over as many columns as "
+                "the same band in the next lane. Make it as wide as the widest band, but not into "
+                "the next lane. Dragging any lane's edge on the blot sets it too.",
+            )
+        )
+        self.lane_width = BioSpinBox()
+        self.lane_width.setRange(MIN_LANE_WIDTH, 2000)
+        self.lane_width.setSuffix(" px")
+        self.lane_width.setAccessibleName("Lane width")
+        self._apply_width = Debouncer(lambda: session.lanes.set_width(self.lane_width.value()))
+        self.lane_width.valueChanged.connect(
+            lambda _v: None if self.syncing else self._apply_width.trigger(SETTLE_MS)
+        )
+        self.box.addWidget(row(self.lane_width))
 
     def sync(self) -> None:
         self.syncing = True
         try:
-            self.count.setValue(len(self.session.membrane.lanes))
+            lanes = self.session.membrane.lanes
+            self.count.setValue(len(lanes))
+            self.lane_width.setValue(lanes.width or MIN_LANE_WIDTH)
         finally:
             self.syncing = False
 
@@ -79,10 +99,14 @@ class SampleControls(StepControls):
                     "Paste a plan copied from Excel or Sheets",
                     self._paste,
                 ),
-                button("Import CSV…", "Read a plan from a CSV file", self._import),
             )
         )
-        self.box.addWidget(row(button("Export CSV…", "Save this plan as a CSV file", self._export)))
+        self.box.addWidget(
+            row(
+                button("Import CSV…", "Read a plan from a CSV file", self._import),
+                button("Export CSV…", "Save this plan as a CSV file", self._export),
+            )
+        )
         self.box.addWidget(
             section(
                 "Factors",

@@ -286,85 +286,44 @@ class LoupeView(Chart):
         painter.drawLine(QPointF(area.left(), middle), QPointF(area.right(), middle))
 
 
-class HeightsView(Chart):
-    """The busiest band row's height in each lane: a flat line means the blot is level."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(150, grows=True, parent=parent)
-        self._offsets: list[float] = []
-
-    def set_offsets(self, offsets: list[float]) -> None:
-        self._offsets = offsets
-        self.update()
-
-    def draw(self, painter: QPainter, area: QRectF) -> None:
-        if len(self._offsets) < 2:  # noqa: PLR2004 - a slope needs two lanes
-            self.empty(painter, area, "Bands are found after straightening")
-            return
-        reach = max(3.0, max(abs(v) for v in self._offsets) * 1.2)
-        count = len(self._offsets)
-        axes = self.axes = Axes(
-            area, (0.5, count + 0.5), (-reach, reach), "lane", "px from the middle"
-        )
-        axes.draw(painter, x_ticks=[(i + 1, str(i + 1)) for i in range(count)])
-        painter.setPen(QPen(QColor(Colors.ACCENT_PRIMARY), 1, Qt.PenStyle.DashLine))
-        painter.drawLine(
-            QPointF(axes.plot.left(), axes.y(0)), QPointF(axes.plot.right(), axes.y(0))
-        )
-        spread = max(self._offsets) - min(self._offsets)
-        level = spread <= 3  # noqa: PLR2004 - within 3 px reads as level
-        painter.setBrush(QColor(Colors.ACCENT_SUCCESS if level else Colors.ACCENT_WARNING))
-        painter.setPen(Qt.PenStyle.NoPen)
-        for i, value in enumerate(self._offsets):
-            painter.drawEllipse(QPointF(axes.x(i + 1), axes.y(value)), 4, 4)
-        painter.setPen(QPen(_ink()))
-        text = "level" if level else f"{spread:.0f} px between the highest and lowest band"
-        painter.drawText(
-            axes.plot.adjusted(4, 2, 0, 0),
-            Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft,
-            text,
-        )
-        axes.mark(painter, self.marker)
-
-
-# ── Find lanes ───────────────────────────────────────────────────────────
-
-
-class AcrossView(Chart):
-    """The selected lane's signal from left to right (image columns), its frame's edges dashed."""
+class DownLaneView(Chart):
+    """The selected lane's signal from its top to its bottom (image rows), as a gel analyser
+    plots it: each band is a peak, the found bands are dashed.
+    """
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(150, grows=True, parent=parent)
         self._values = np.zeros(0)
         self._start = 0
-        self._edges: tuple[float, float] = (0.0, 0.0)
+        self._bands: list[float] = []
 
-    def set_profile(self, values: np.ndarray, start: int, edges: tuple[float, float]) -> None:
-        """`values` from image column `start` on; `edges` in image columns."""
-        self._values, self._start, self._edges = values, start, edges
+    def set_profile(self, values: np.ndarray, start: int, bands: list[float]) -> None:
+        """`values` from image row `start` down; `bands` the band rows, in image rows."""
+        self._values, self._start, self._bands = values, start, bands
         self.update()
 
     def draw(self, painter: QPainter, area: QRectF) -> None:
         values = self._values
         if len(values) < 2:  # noqa: PLR2004 - a line needs two points
-            self.empty(painter, area, "Click a lane to check its edges")
+            self.empty(painter, area, "Click a lane to see its profile")
             return
         low, high = float(values.min()), float(values.max())
         end = self._start + len(values) - 1
         axes = self.axes = Axes(
-            area, (self._start, end), (low, high + (high - low) * 0.08), "x (px)", "signal"
-        )
+            area, (self._start, end), (low, high + (high - low) * 0.08), "down the lane: y (px)",
+            "signal",
+        )  # fmt: skip
         axes.draw(painter)
         points = [QPointF(axes.x(self._start + i), axes.y(float(v))) for i, v in enumerate(values)]
         _fill_line(painter, points, axes.plot.bottom())
-        painter.setPen(QPen(QColor(Colors.ACCENT_WARNING), 1.2, Qt.PenStyle.DashLine))
-        for edge in self._edges:
+        painter.setPen(QPen(QColor(Colors.ACCENT_SUCCESS), 1.2, Qt.PenStyle.DashLine))
+        for band in self._bands:
             painter.drawLine(
-                QPointF(axes.x(edge), axes.plot.top()), QPointF(axes.x(edge), axes.plot.bottom())
+                QPointF(axes.x(band), axes.plot.top()), QPointF(axes.x(band), axes.plot.bottom())
             )
         if self.marker is not None and self._start <= self.marker <= end:
             value = float(values[int(round(self.marker)) - self._start])
-            axes.mark(painter, self.marker, f"x {self.marker:.0f} · {value:.3f}")
+            axes.mark(painter, self.marker, f"y {self.marker:.0f} · {value:.3f}")
 
 
 # ── Normalise ────────────────────────────────────────────────────────────

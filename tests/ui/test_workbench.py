@@ -300,7 +300,7 @@ def test_pointing_at_the_blot_marks_the_same_spot_everywhere(sample):
     lane = sample.session.membrane.lanes.lanes[2]
     sample.bench.canvas.hovered.emit(lane.centre, 210.0)
     assert (pointer.x, pointer.y) == (lane.centre, 210.0)
-    assert sample.bench.panes[StepId.LANES].across.marker == lane.centre
+    assert sample.bench.panes[StepId.LANES].down.marker == 210.0
     assert (
         "signal" in sample.hint.text()
         and sample.session.membrane.plan.lane_name(2) in sample.hint.text()

@@ -163,7 +163,8 @@ class Derivations:
         shape = measured.signal.shape
         roi = (m.image.crop or Rect.full(shape)).clipped(shape)
         count = len(m.plan) or int(params.get("count", 0)) or None
-        return replace(m, lanes=finder.find(measured.signal_inside(), roi, count, params))
+        found = finder.find(measured.signal_inside(), roi, count, params)
+        return replace(m, lanes=found.uniform())  # compared lane by lane: one width for all
 
     def with_bands_found(self, m: Membrane) -> Membrane:
         """`m` with automatic bands found again; the user's own bands are kept."""

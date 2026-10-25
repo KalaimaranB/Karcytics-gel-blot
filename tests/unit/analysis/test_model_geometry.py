@@ -55,3 +55,23 @@ def test_an_edge_keeps_the_minimum_width():
 
 def test_round_trip():
     assert LaneGeometry.from_dict(THREE.to_dict()) == THREE
+
+
+def test_lanes_share_one_width_about_their_centres():
+    from karcytics_plugins.gel_blot.analysis.model.geometry import Lane, LaneGeometry
+
+    lanes = LaneGeometry((Lane(10, 60), Lane(100, 140), Lane(180, 210)), 0, 100)
+    same = lanes.uniform()
+    assert {lane.width for lane in same.lanes} == {40}
+    assert [lane.centre for lane in same.lanes] == [35, 120, 195]
+    wide = lanes.with_width(500)  # never into the next lane
+    assert wide.lanes[0].right <= wide.lanes[1].left
+
+
+def test_dragging_one_edge_sets_every_lanes_width():
+    from karcytics_plugins.gel_blot.analysis.model.geometry import Lane, LaneGeometry
+
+    lanes = LaneGeometry((Lane(10, 50), Lane(100, 140)), 0, 100)
+    resized = lanes.resized(0, "right", 40)
+    assert resized.lanes[0] == Lane(10, 40)
+    assert resized.lanes[1].width == 30 and resized.lanes[1].centre == 120
