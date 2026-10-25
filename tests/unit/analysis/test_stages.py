@@ -71,7 +71,7 @@ def test_equal_lanes_respect_the_region():
 
 
 def test_default_bands_match_the_legacy_analyze_lane():
-    """Same profile, background, peaks and areas as the wizard's engine, read in signal space."""
+    """Same profile, background (the rolling minimum), peaks and areas as the wizard's engine."""
     blot = _blot()
     grey = blot.image / blot.full_scale
     signal = 1.0 - grey
@@ -85,7 +85,9 @@ def test_default_bands_match_the_legacy_analyze_lane():
             force_valleys_as_bands=True, min_peak_height=0.02,
         )  # fmt: skip
         profile = lane_profile(signal, lane, 0, h)
-        corrected = np.maximum(profile - BACKGROUNDS.default.estimate(profile, {"radius": 0}), 0.0)
+        corrected = np.maximum(
+            profile - BACKGROUNDS.get("rolling_minimum").estimate(profile, {"radius": 0}), 0.0
+        )
         peaks = BAND_FINDERS.default.find(corrected, strip(signal, lane, 0, h), params)
         assert [p.position for p in peaks] == [b.position for b in legacy]
         areas = [INTEGRATORS.default.integrate(corrected, p.top, p.bottom, {}) for p in peaks]

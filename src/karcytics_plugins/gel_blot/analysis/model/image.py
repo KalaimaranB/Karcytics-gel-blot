@@ -178,7 +178,10 @@ class BlotImage:
 
     @property
     def bit_depth(self) -> int:
-        return int(self.raw.dtype.itemsize * 8) if np.issubdtype(self.raw.dtype, np.integer) else 32
+        """The detector's bit depth (12 for a 12-bit camera saved as 16 bits, when it shows)."""
+        if not np.issubdtype(self.raw.dtype, np.integer):
+            return 32
+        return int(round(np.log2(self.full_scale + 1)))
 
     @property
     def is_colour(self) -> bool:

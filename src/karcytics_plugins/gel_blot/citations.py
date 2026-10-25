@@ -83,6 +83,26 @@ CITATIONS = (
         pages="e453",
         doi="10.7717/peerj.453",
     ),
+    Citation(  # checked against Crossref on 2026-10-24
+        key="sternberg1983",
+        authors=("Sternberg, S. R.",),
+        title="Biomedical Image Processing",
+        year=1983,
+        venue="Computer",
+        volume="16(1)",
+        pages="22–34",
+        doi="10.1109/MC.1983.1654163",
+    ),
+    # A technical report with no DOI, so not in Crossref; the original description of
+    # asymmetric least squares baseline correction, cited as the method's source.
+    Citation(
+        key="eilers2005",
+        authors=("Eilers, P. H. C.", "Boelens, H. F. M."),
+        title="Baseline Correction with Asymmetric Least Squares Smoothing",
+        year=2005,
+        venue="Leiden University Medical Centre report",
+        kind="misc",
+    ),
 )
 
 register(*CITATIONS)

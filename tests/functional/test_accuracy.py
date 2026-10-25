@@ -1,0 +1,127 @@
+"""How accurate the new engine is, against synthetic blots with known amounts (plan §2.5).
+
+The same scenarios as ``test_accuracy_current_engine.py`` (the legacy
+engine, deleted at the parity gate), run through ``BlotSession``.
+"""
+
+import numpy as np
+import pytest
+
+from karcytics_plugins.gel_blot.analysis.model.bands import Target, TargetRole
+from karcytics_plugins.gel_blot.analysis.model.image import DisplayRange
+from karcytics_plugins.gel_blot.analysis.model.membrane import Normalization
+from karcytics_plugins.gel_blot.analysis.model.plan import LoadingPlan
+from karcytics_plugins.gel_blot.analysis.session import BlotSession
+from karcytics_plugins.gel_blot.analysis.synthetic import Band, BlotSpec, make_blot
+
+pytestmark = pytest.mark.functional
+
+AMOUNTS = (0.2, 0.4, 0.6, 0.8)
+
+
+def _open(blot, tmp_path):
+    session = BlotSession()
+    rows = [["Name"]] + [[f"S{i + 1}"] for i in range(blot.spec.n_lanes)]
+    session.open_image(blot.write_tiff(tmp_path / "blot.tif"), plan=LoadingPlan.from_rows(rows))
+    return session
+
+
+def _area(session, blot, key, tolerance=4.0):
+    """The band table's area for the synthetic band `key` (lane, target), matched by position."""
+    lane, _ = key
+    frame = session.band_table().frame
+    rows = frame[frame["lane"] == lane]
+    distance = (rows["position"] - blot.band_y[key]).abs()
+    assert not rows.empty and distance.min() <= tolerance, f"no band found for {key}"
+    return rows.loc[distance.idxmin()]
+
+
+def _dose_series(**spec):
+    bands = tuple(Band(lane, "A", 50, amount, 3.0) for lane, amount in enumerate(AMOUNTS))
+    return make_blot(BlotSpec(n_lanes=4, bands=bands, **spec))
+
+
+def _folds(session, blot):
+    areas = [_area(session, blot, (lane, "A"))["area"] for lane in range(blot.spec.n_lanes)]
+    return [a / areas[0] for a in areas]
+
+
+def _true_folds(blot):
+    return [blot.ratio((lane, "A"), (0, "A")) for lane in range(blot.spec.n_lanes)]
+
+
+def test_fold_changes_on_a_clean_blot(tmp_path):
+    blot = _dose_series()
+    assert _folds(_open(blot, tmp_path), blot) == pytest.approx(_true_folds(blot), rel=0.03)
+
+
+def test_display_contrast_does_not_change_fold_changes(tmp_path):  # §2.5.1
+    blot = _dose_series()
+    session = _open(blot, tmp_path)
+    before = _folds(session, blot)
+    session.images.set_display(DisplayRange(0.3, 0.6))
+    assert _folds(session, blot) == pytest.approx(before, rel=1e-9)
+
+
+def test_saturated_bands_are_flagged(tmp_path):  # §2.5.2
+    bands = (Band(0, "A", 50, 0.3, 3.0), Band(1, "A", 50, 0.9, 3.0), Band(2, "A", 50, 1.5, 3.0))
+    blot = make_blot(BlotSpec(n_lanes=3, bands=bands))
+    session = _open(blot, tmp_path)
+    flags = [bool(_area(session, blot, (lane, "A"))["saturated"]) for lane in range(3)]
+    assert flags == [False, False, True]
+
+
+def test_a_sloped_background_does_not_distort_fold_changes(tmp_path):  # §2.5.3
+    blot = _dose_series(background_slope=0.4)
+    assert _folds(_open(blot, tmp_path), blot) == pytest.approx(_true_folds(blot), rel=0.05)
+
+
+def test_each_target_is_one_in_the_control_lane(tmp_path):  # §2.5.5
+    target = [Band(lane, "T", 50, amount, 3.0) for lane, amount in enumerate((0.2, 0.4, 0.6))]
+    loading = [Band(lane, "L", 120, 0.5, 3.0) for lane in range(3)]
+    blot = make_blot(BlotSpec(n_lanes=3, bands=tuple(target + loading)))
+    session = _open(blot, tmp_path)
+    for name, mw_y in (("T", blot.band_y[(0, "T")]), ("L", blot.band_y[(0, "L")])):
+        y = round(mw_y)
+        role = TargetRole.LOADING if name == "L" else TargetRole.TARGET
+        session.bands.name_target(Target(name, y - 8, y + 8, role=role))
+    session.set_normalization(Normalization("L", 0))
+    results = session.results().frame.set_index(["lane", "target"])
+    assert results.loc[(0, "T"), "fold_change"] == pytest.approx(1.0)
+    assert results.loc[(0, "L"), "fold_change"] == pytest.approx(1.0)
+    assert results.loc[(2, "T"), "fold_change"] == pytest.approx(3.0, rel=0.05)
+
+
+@pytest.mark.xfail(
+    reason="close doublets merge into one band until 5.2 (peak fitting)", strict=True
+)
+def test_a_close_doublet_is_reported_as_two_bands(tmp_path):  # §2.5.6
+    bands = (Band(0, "p44", 44, 0.6, 3.0), Band(0, "p42", 42, 0.18, 3.0))
+    blot = make_blot(BlotSpec(n_lanes=1, bands=bands, height_px=600))
+    session = _open(blot, tmp_path)
+    ratio = _area(session, blot, (0, "p42"))["area"] / _area(session, blot, (0, "p44"))["area"]
+    assert ratio == pytest.approx(blot.ratio((0, "p42"), (0, "p44")), rel=0.10)
+
+
+def test_noise_and_dust_leave_fold_changes_within_five_percent(tmp_path):
+    blot = _dose_series(noise=0.004, speckles=6, seed=3)
+    assert _folds(_open(blot, tmp_path), blot) == pytest.approx(_true_folds(blot), rel=0.05)
+
+
+def test_a_smiling_gel_is_measured_lane_by_lane(tmp_path):
+    blot = _dose_series(smile_px=4.0)
+    assert _folds(_open(blot, tmp_path), blot) == pytest.approx(_true_folds(blot), rel=0.05)
+
+
+@pytest.mark.parametrize("bits", [8, 12])
+def test_lower_bit_depths_keep_fold_changes(tmp_path, bits):
+    blot = _dose_series(bit_depth=bits)
+    assert _folds(_open(blot, tmp_path), blot) == pytest.approx(_true_folds(blot), rel=0.05)
+
+
+def test_the_measured_area_is_the_band_true_signal(tmp_path):
+    blot = _dose_series()
+    session = _open(blot, tmp_path)
+    area = _area(session, blot, (2, "A"))["area"] * blot.full_scale
+    assert area == pytest.approx(blot.true_area[(2, "A")], rel=0.05)
+    assert np.isfinite(area)

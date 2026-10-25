@@ -22,11 +22,28 @@ _LUMINANCE_WEIGHTS = np.array([0.2125, 0.7154, 0.0721])  # ITU-R BT.709, as skim
 _SAME_PICTURE = 0.02  # channels within 2 % of full scale of each other are one grey picture
 
 
+#: Detectors whose counts are stored in 16 bits but don't fill them (10, 12 and 14 bits).
+_NARROW_DETECTORS = (10, 12, 14)
+
+
 def detector_max(raw: NDArray) -> float:
-    """The value a saturated pixel holds: the dtype's maximum, or 1.0 for float images."""
-    if np.issubdtype(raw.dtype, np.integer):
-        return float(np.iinfo(raw.dtype).max)
-    return 1.0
+    """The value a saturated pixel holds: the detector's ceiling, or 1.0 for float images.
+
+    A 12- or 14-bit camera saved as 16 bits never goes above 4095 or 16383,
+    so the ceiling is the smallest of 10, 12, 14 and 16 bits that holds the
+    brightest pixel. Read against 65535 instead, its light background would
+    look almost black and its bands the wrong way round. A real 16-bit image
+    is not misread: its background alone sits far above 16383 (dark bands),
+    and for light bands a lower ceiling only rescales every value alike.
+    """
+    if not np.issubdtype(raw.dtype, np.integer):
+        return 1.0
+    if raw.dtype.itemsize == 2:  # noqa: PLR2004 - 16-bit containers
+        brightest = int(raw.max()) if raw.size else 0
+        for bits in _NARROW_DETECTORS:
+            if brightest < 2**bits:
+                return float(2**bits - 1)
+    return float(np.iinfo(raw.dtype).max)
 
 
 def pick_channel(raw: NDArray, full_scale: float) -> int | None:
