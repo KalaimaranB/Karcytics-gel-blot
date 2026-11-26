@@ -31,6 +31,7 @@ dev = [
 ]
 
 [tool.karcytics.plugin]
+released_at = "2026-11-25"
 id = "gel_blot"
 display_name = "Gel & Blot Analysis"
 min_core_version = "2.0.0"

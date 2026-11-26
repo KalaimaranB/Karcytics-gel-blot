@@ -1,7 +1,7 @@
 {
     "security_version": 1,
     "plugin_id": "gel_blot",
-    "manifest_hash": "3d44a2c98c233aee90d42533f61bab35e38ed964a6d6fb88972d40ecb32b94e0",
+    "manifest_hash": "bd02f654ba0766aca18e6e707969f2a77edf0fc1bc78585b6cd056e72d305b82",
     "exclusions": [
         "tests"
     ],
@@ -10,7 +10,7 @@
         ".claude/settings.json": "5cc3bd5d8341c27a5738878ef7ded83cb88482fd6e8e98b4724e66861f252d93",
         ".karcytics-baseline.json": "aacfb8bacb12c16ab078ab80cc04ad37081c0799b7dccf8838f6fdbbb97ef22d",
         ".pre-commit-config.yaml": "4a5327d1781ead163688dffd7b29ba9389964be57b82d273374a4be1a2630277",
-        "mkdocs.yml": "03c550c7ca7f592be48a784225c1f705a0328e53b35502299ae4f06dc2f1a8f9",
+        "mkdocs.yml": "63454c168d24a5fdb42fc55c0629710bd2051393a9ed0773a99216196404997b",
         "scripts/verify_security_ledger.py": "717c26cfa7fcb131eccdc5e920b25e3744f33a29abb93446cc058f48833e1f55",
         "src/karcytics_plugins/gel_blot/__init__.py": "c74ad7f24faf5d6b5629b42f66f6c1627c24a8dbc3a030f8fa530d3fa6dcb033",
         "src/karcytics_plugins/gel_blot/analysis/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
