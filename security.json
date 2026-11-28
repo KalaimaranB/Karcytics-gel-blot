@@ -118,6 +118,6 @@
         "src/karcytics_plugins/gel_blot/ui/workbench/views/figure.py": "e4b188fc216a93c4ed87e79cff46e588c519e17b67c935359dbeba4bcc654330",
         "src/karcytics_plugins/gel_blot/ui/workbench/views/options.py": "fe8f529ac3b5bd3c6fd0043c5565d1b0adc51cd9428b3c1d70b3c332e1fbd116",
         "src/karcytics_plugins/gel_blot/ui/workbench/widgets.py": "296645d0f61a01f25f0340b7f442c830a864bc618ae97486bc9dca2bfc326035",
-        "src/karcytics_plugins/gel_blot/ui_daemon.py": "e933b442472530abd0d60fc4636dc81a4f031120ec11615399462de14f4b826c"
+        "src/karcytics_plugins/gel_blot/ui_daemon.py": "6c2ebbedb11510ac8940cea2dcd4dec1d152a56028193297d83c9dfc7ef35dd4"
     }
 }

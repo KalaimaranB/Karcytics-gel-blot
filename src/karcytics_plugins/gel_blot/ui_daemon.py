@@ -54,6 +54,14 @@ os.environ.setdefault("OMP_NUM_THREADS", "1")
 import numpy  # noqa: E402, F401
 import pandas  # noqa: E402, F401
 
+# The same applies to the panels' own native chain (scipy, skimage,
+# matplotlib): imported lazily inside _build_panel(), after the reader thread
+# is up, it hangs on Windows — the daemon sends 'ready', then never answers a
+# request. Import both panels here (either can be chosen in Preferences), as
+# the CytoMetrics and flow daemons do.
+import karcytics_plugins.gel_blot.ui.workbench.legacy  # noqa: E402, F401 - preloaded before the stdin reader starts
+import karcytics_plugins.gel_blot.ui.workbench.panel  # noqa: E402, F401 - preloaded before the stdin reader starts
+
 
 def _build_plugin_context() -> Any:
     from karcytics_sdk.plugin.context import PluginContext
