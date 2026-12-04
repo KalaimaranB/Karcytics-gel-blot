@@ -66,7 +66,7 @@ repos:
       # not a real failure - re-add and commit again and it'll be clean.
       - id: karcytics-sign
         name: Karcytics SDK Sign
-        entry: bash -c 'PLUGIN_ID=$(grep "^id =" pyproject.toml | head -1 | cut -d"\"" -f2); ln -sfn "$PWD" "$PWD/../$PLUGIN_ID" && karcytics-sdk sign "$PWD/../$PLUGIN_ID"; rm "$PWD/../$PLUGIN_ID"'
+        entry: bash -c 'PLUGIN_ID=$(grep "^id =" pyproject.toml | head -1 | cut -d"\"" -f2); ln -sfn "$PWD" "$PWD/../$PLUGIN_ID" && karcytics-sdk sign "$PWD/../$PLUGIN_ID"; status=$?; rm -f "$PWD/../$PLUGIN_ID"; exit $status'
         language: system
         pass_filenames: false
         always_run: true
