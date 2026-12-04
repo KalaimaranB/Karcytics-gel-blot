@@ -60,6 +60,7 @@ class Target:
     expected_kda: float | None = None
     role: TargetRole = TargetRole.TARGET
     named: bool = True  # False for a row grouped automatically from unnamed bands
+    on: str = ""  # the image it is measured on (``ImageEntry.key``); "" for the measured image
 
     def holds(self, band: Band) -> bool:
         return self.top <= band.position < self.bottom
@@ -71,6 +72,7 @@ class Target:
             "bottom": self.bottom,
             "expected_kda": self.expected_kda,
             "role": self.role.value,
+            "on": self.on,
         }
 
     @classmethod
@@ -81,6 +83,7 @@ class Target:
             int(data["bottom"]),
             data.get("expected_kda"),
             TargetRole(data.get("role", "target")),
+            on=str(data.get("on", "")),
         )
 
 

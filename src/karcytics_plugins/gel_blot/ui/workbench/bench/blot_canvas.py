@@ -86,7 +86,7 @@ class BlotCanvas(ImageView):
             button_text="Open image…",
             hint="TIFF, PNG or JPEG. A raw 16-bit export from the imager measures best.",
         )
-        self.accept_dropped_files((".tif", ".tiff", ".png", ".jpg", ".jpeg", ".bmp"))
+        self.accept_dropped_files((".tif", ".tiff", ".png", ".jpg", ".jpeg", ".bmp", ".gel"))
 
     # ── Modes ────────────────────────────────────────────────────────────
 

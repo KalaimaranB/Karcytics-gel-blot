@@ -19,6 +19,7 @@ AUTO = "auto"
 LUMINANCE = "luminance"
 
 _LUMINANCE_WEIGHTS = np.array([0.2125, 0.7154, 0.0721])  # ITU-R BT.709, as skimage.rgb2gray
+_COLOUR_SAMPLES = (3, 4)  # RGB and RGBA: one colour picture, not separate detector channels
 _SAME_PICTURE = 0.02  # channels within 2 % of full scale of each other are one grey picture
 
 
@@ -46,11 +47,27 @@ def detector_max(raw: NDArray) -> float:
     return float(np.iinfo(raw.dtype).max)
 
 
+_COLOUR_NAMES = frozenset({"Red", "Green", "Blue", "Alpha"})
+
+
+def separate_channels(names: list[str], samples: int) -> bool:
+    """Whether a file's channels are separate detector channels (LI-COR 700/800, iBright,
+    Azure), each its own image of the membrane, rather than one colour picture.
+    """
+    if samples < 2:  # noqa: PLR2004 - one channel is a grey image
+        return False
+    if names:
+        return not set(names) <= _COLOUR_NAMES
+    return samples not in _COLOUR_SAMPLES
+
+
 def pick_channel(raw: NDArray, full_scale: float) -> int | None:
     """The channel with the most contrast in a colour image; None for grey or grey-as-RGB."""
     if raw.ndim != 3:
         return None
-    channels = raw[..., :3].astype(np.float64) / full_scale
+    channels = raw.astype(np.float64) / full_scale
+    if raw.shape[2] in _COLOUR_SAMPLES:
+        channels = channels[..., :3]
     if float(np.max(np.abs(channels - channels.mean(axis=2, keepdims=True)))) < _SAME_PICTURE:
         return None
     spread = [
@@ -67,7 +84,11 @@ def to_grey(raw: NDArray, full_scale: float, channel: str | int = AUTO) -> NDArr
     if channel == AUTO:
         picked = pick_channel(raw, full_scale)
         channel = LUMINANCE if picked is None else picked
-    grey = image[..., :3] @ _LUMINANCE_WEIGHTS if channel == LUMINANCE else image[..., int(channel)]
+    if channel == LUMINANCE:
+        rgb = image.shape[2] in _COLOUR_SAMPLES
+        grey = image[..., :3] @ _LUMINANCE_WEIGHTS if rgb else image.mean(axis=2)
+    else:
+        grey = image[..., int(channel)]
     return np.clip(grey, 0.0, 1.0)
 
 

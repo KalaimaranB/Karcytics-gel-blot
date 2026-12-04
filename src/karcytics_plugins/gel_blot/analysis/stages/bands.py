@@ -175,6 +175,7 @@ def band_rows(
     strips: list[NDArray[np.float64]],
     finder: BandFinder,
     params: dict[str, Any],
+    clipped: list[NDArray[np.bool_]] | None = None,
 ) -> list[Peak]:
     """Band rows shared by several lanes: the rows where the same protein runs across them.
 
@@ -188,7 +189,8 @@ def band_rows(
     mean = np.mean([c[:n] for c in corrected], axis=0)
     width = min(s.shape[1] for s in strips)
     strongest = np.max(np.stack([s[:n, :width] for s in strips]), axis=0)
-    return split_at_valleys(mean, finder.find(mean, strongest, params), params)
+    any_clipped = np.any([c[:n] for c in clipped], axis=0) if clipped else None
+    return split_at_valleys(mean, finder.find(mean, strongest, params), params, any_clipped)
 
 
 # A dip between two peaks that stays above this share of the smaller one is a shoulder of one
@@ -197,14 +199,18 @@ _RESOLVED_DIP = 0.7
 
 
 def split_at_valleys(
-    corrected: NDArray[np.float64], peaks: list[Peak], params: dict[str, Any] | None = None
+    corrected: NDArray[np.float64],
+    peaks: list[Peak],
+    params: dict[str, Any] | None = None,
+    clipped: NDArray[np.bool_] | None = None,
 ) -> list[Peak]:
     """`peaks` with no row counted in two bands.
 
     Neighbours whose dip is shallow (a shoulder) become one band over both
     windows, at the higher peak; the rest are cut at the lowest row between
     them. With ``params["doublets"]`` on, a band that two peaks clearly fit
-    better than one is then split in two (``peak_fit.resolve``).
+    better than one is then split in two (``peak_fit.resolve``), unless any
+    of its rows clip (`clipped`): a saturated band's flat top looks like two.
     """
     merged: list[Peak] = []
     for peak in sorted(peaks, key=lambda p: p.position):
@@ -226,13 +232,16 @@ def split_at_valleys(
         out[i] = Peak(upper.position, upper.top, max(cut, upper.position + 1))
         out[i + 1] = Peak(lower.position, max(cut, upper.position + 1), lower.bottom)
     if params is not None and params.get("doublets", False):
-        out = split_doublets(corrected, out)
+        out = split_doublets(corrected, out, clipped)
     return out
 
 
-def split_doublets(corrected: NDArray[np.float64], peaks: list[Peak]) -> list[Peak]:
+def split_doublets(
+    corrected: NDArray[np.float64], peaks: list[Peak], clipped: NDArray[np.bool_] | None = None
+) -> list[Peak]:
     """`peaks` with every clear close pair (``peak_fit.resolve``) split in two.
 
+    A band with clipped rows is never split (its flat top fits two peaks).
     A split band's windows stay inside its neighbours' (none of their rows
     are taken).
     """
@@ -240,6 +249,9 @@ def split_doublets(corrected: NDArray[np.float64], peaks: list[Peak]) -> list[Pe
     out: list[Peak] = []
     ordered = sorted(peaks, key=lambda p: p.position)
     for i, peak in enumerate(ordered):
+        if clipped is not None and clipped[max(0, peak.top) : peak.bottom].any():
+            out.append(peak)
+            continue
         pair = peak_fit.resolve(corrected, peak.top, peak.bottom, noise)
         if pair is None:
             out.append(peak)

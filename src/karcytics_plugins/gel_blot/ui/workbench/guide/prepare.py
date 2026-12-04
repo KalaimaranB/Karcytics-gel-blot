@@ -19,7 +19,7 @@ from karcytics_sdk.plugin.timing import Debouncer
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QSlider, QWidget
 
-from ....analysis.commands import ImageCommands
+from ....analysis.image_commands import ImageCommands
 from ....analysis.model.image import DisplayRange, ImageEntry
 from ....analysis.session import BlotSession
 from ..bench.blot_canvas import Tool

@@ -60,7 +60,7 @@ def trace_lanes(
 
 BAND_COLUMNS = [
     "lane", "target", "named", "position", "top", "bottom",
-    "area", "height", "width", "snr", "saturated", "manual",
+    "area", "height", "width", "snr", "saturated", "manual", "image",
 ]  # fmt: skip
 
 
@@ -80,15 +80,33 @@ class BandTable:
         integrator: Integrator,
         params: dict[str, Any],
         ladder_lanes: frozenset[int] = frozenset(),
+        traces_on: dict[str, list[LaneTrace]] | None = None,
     ) -> BandTable:
-        """The table for `bands`; ladder marks are measured but never grouped into unnamed rows."""
+        """The table for `bands`; ladder marks are measured but never grouped into unnamed rows.
+
+        A target measured on another image (``Target.on``) reads its bands
+        from that image's traces in `traces_on` (keyed by ``ImageEntry.key``).
+        """
         valid = [b for b in bands if 0 <= b.lane < len(traces)]
         rows = band_rows([b for b in valid if b.lane not in ladder_lanes], targets)
         ordered = sorted(valid, key=lambda b: (b.lane, b.position))
+        others = traces_on or {}
+
+        def source(band: Band) -> str:
+            target = target_of(band, rows)
+            on = target.on if target is not None else ""
+            return on if on in others and band.lane < len(others[on]) else ""
+
+        sources = [source(b) for b in ordered]
+
+        def trace_of(index: int) -> LaneTrace:
+            on = sources[index]
+            return others[on][ordered[index].lane] if on else traces[ordered[index].lane]
+
         areas: dict[int, float] = {}
-        for lane in {b.lane for b in ordered}:
-            in_lane = [i for i, b in enumerate(ordered) if b.lane == lane]
-            trace = traces[lane]
+        for lane, on in {(b.lane, sources[i]) for i, b in enumerate(ordered)}:
+            in_lane = [i for i, b in enumerate(ordered) if b.lane == lane and sources[i] == on]
+            trace = trace_of(in_lane[0])
             windows = [
                 (
                     ordered[i].position - trace.top,
@@ -103,7 +121,7 @@ class BandTable:
                 areas[i] = area
         records = []
         for index, band in enumerate(ordered):
-            trace = traces[band.lane]
+            trace = trace_of(index)
             corrected = trace.corrected
             top, bottom, peak = (
                 band.top - trace.top,
@@ -127,6 +145,7 @@ class BandTable:
                     "snr": height / noise_level(corrected),
                     "saturated": bool(trace.saturated[max(0, top) : max(0, bottom)].any()),
                     "manual": band.manual,
+                    "image": sources[index],
                 }
             )
         return cls(pd.DataFrame(records, columns=BAND_COLUMNS), rows)

@@ -15,6 +15,7 @@ from enum import IntEnum
 
 import numpy as np
 
+from .exposure_advice import Advice
 from .model.image import BlotImage, ImageRole
 from .model.membrane import Membrane
 from .model.placement import LOOSE_FIT_PX, PlaceMethod, doubts
@@ -51,6 +52,7 @@ class QCContext:
     totals: LaneTotals | None = None
     integrator_id: str = "window"
     specks: int = 0  # dust and stray spots found inside lanes, not yet excluded
+    exposure_advice: tuple[Advice, ...] = ()
 
 
 Check = Callable[[QCContext], list[Issue]]
@@ -178,6 +180,34 @@ def specks_in_lanes(ctx: QCContext) -> list[Issue]:
             fix="exclude_specks",
         )
     ]
+
+
+def exposures(ctx: QCContext) -> list[Issue]:
+    """A target saturated where it is measured, or clearer on a longer exposure that doesn't clip."""
+    issues = []
+    images = ctx.membrane.images
+    for advice in ctx.exposure_advice:
+        if not advice.needed:
+            continue
+        best = images[advice.best]
+        seconds = f"{best.exposure_s:g} s" if best.exposure_s else best.title
+        if advice.saturated_now:
+            text = (
+                f"{advice.target} is saturated on this exposure; the {seconds} exposure isn't. "
+                "Measure it there."
+            )
+        else:
+            text = f"{advice.target} is clearer on the longer {seconds} exposure, which doesn't saturate it."
+        issues.append(
+            Issue(
+                Stage.BANDS,
+                Severity.WARNING if advice.saturated_now else Severity.INFO,
+                text,
+                target=advice.target,
+                fix=f"measure_on:{advice.target}:{advice.best}",
+            )
+        )
+    return issues
 
 
 def touching_bands(ctx: QCContext) -> list[Issue]:
@@ -334,6 +364,7 @@ CHECKS: list[Check] = [
     saturated_bands,
     faint_bands,
     specks_in_lanes,
+    exposures,
     touching_bands,
     normalization_choices,
     unplaced_images,

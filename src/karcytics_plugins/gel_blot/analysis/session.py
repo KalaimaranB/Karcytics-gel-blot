@@ -29,10 +29,12 @@ from .artifacts import find_specks
 from .assays import Assay
 from .commands import BandCommands, LaneCommands, MembraneImages
 from .derive import REGISTRIES, Derivations, ImageLoader, method_of
+from .exposure_advice import advise
 from .model.exposure import exposure_seconds
 from .model.geometry import Rect
-from .model.image import BlotImage, ImageEntry, Measured, auto_orientation
+from .model.image import BlotImage, ImageEntry, ImageRole, Measured, auto_orientation
 from .model.membrane import Membrane, Normalization, StageChoice
+from .model.placement import framing
 from .model.plan import LaneKind, LoadingPlan
 from .pipeline import FAMILY_STAGE, Stage
 from .qc import Issue, QCContext, run_checks
@@ -120,9 +122,11 @@ class BlotSession:
         entry = ImageEntry(path=path, exposure_s=exposure_seconds(path))
         image = self._derive.image(Membrane(images=(entry,)))
         assert image is not None  # the membrane has an image
-        dark = auto_orientation(image, entry).dark_bands
-        entry = replace(entry, orientation=replace(entry.orientation, dark_bands=dark))
-        start = Membrane(images=(entry,), plan=plan or LoadingPlan())
+        entries = channel_entries(image, entry) if image.separate_channels else [entry]
+        for i, e in enumerate(entries):
+            dark = auto_orientation(image, e).dark_bands
+            entries[i] = replace(e, orientation=replace(e.orientation, dark_bands=dark))
+        start = Membrane(images=tuple(entries), plan=plan or LoadingPlan())
         choices = dict(choices or {})
         if assay is not None:
             start = replace(start, assay=assay.id)
@@ -202,6 +206,9 @@ class BlotSession:
             return self.normalise_by("loading_target", value)
         if kind == "control" and value.isdigit():
             return self.set_normalization(replace(norm, control_lane=int(value)))
+        if kind == "measure_on":
+            name, _, index = value.rpartition(":")
+            return index.isdigit() and self.bands.measure_on(name, int(index))
         fixes: dict[str, Callable[[], bool]] = {
             "find_lanes": self.lanes.find,
             "find_bands": self.bands.find,
@@ -249,7 +256,10 @@ class BlotSession:
             integrator, params = self.method("integrate")
             m = self._membrane
             ladders = frozenset(m.plan.indices(LaneKind.LADDER))
-            return BandTable.build(m.bands, m.targets, self.traces(), integrator, params, ladders)
+            on = {t.on: self._derive.traces_on(m, t.on) for t in m.targets if t.on}
+            return BandTable.build(
+                m.bands, m.targets, self.traces(), integrator, params, ladders, traces_on=on
+            )
 
         return cast(BandTable, self._memo("bands", build))
 
@@ -290,10 +300,24 @@ class BlotSession:
             totals=self.lane_totals() if has_image else None,
             integrator_id=self.method("integrate")[0].id,
             specks=len(specks(self)) if has_image else 0,
+            exposure_advice=tuple(advise(self)) if has_image else (),
         )
 
     def issues(self) -> list[Issue]:
         return cast(list[Issue], self._memo("issues", lambda: run_checks(self.qc_context())))
+
+
+def channel_entries(image: BlotImage, entry: ImageEntry) -> list[ImageEntry]:
+    """One entry per detector channel of a multichannel file (4.6): the first is measured, the
+    others are images of the same membrane, lined up already (same pixels, same framing).
+    """
+    stem = Path(entry.path).stem
+    count = int(image.raw.shape[2])
+    out = []
+    for c in range(count):
+        named = replace(entry, channel=str(c), name=f"{stem} · {image.channel_label(c)}")
+        out.append(named if c == 0 else replace(named, role=ImageRole.SIGNAL, placement=framing()))
+    return out
 
 
 def specks(session: BlotSession) -> list[Rect]:

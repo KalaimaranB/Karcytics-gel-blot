@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import tifffile
 from karcytics_sdk.contrib.imaging import read_image
 from numpy.typing import NDArray
 from skimage.transform import rotate
@@ -193,6 +194,11 @@ class ImageEntry:
     flatten: bool = False  # divide out uneven lighting (a phone photo), before orientation
 
     @property
+    def key(self) -> str:
+        """Which image of the membrane this is: its file and channel (a file can hold several)."""
+        return f"{self.path}#{self.channel}"
+
+    @property
     def prepared(self) -> bool:
         """Whether the raw pixels are squared up or flattened before orientation."""
         return self.corners is not None or self.flatten
@@ -238,6 +244,37 @@ class ImageEntry:
         )
 
 
+_MD_SQUARE_ROOT, _MD_LINEAR = 2, 128  # MD-GEL MDFileTag: how the pixels are stored
+_MD_STORED_MAX = 65535.0
+
+
+def read_md_gel(path: str | Path) -> NDArray[np.float64]:
+    """A Molecular Dynamics / Typhoon ``.gel`` file as linear signal in [0, 1] (float64).
+
+    A ``.gel`` is a TIFF whose MD tags say how counts are stored: as their
+    square root (MDFileTag 2, so the count is stored² × scale) or linearly
+    (128). The scale cancels out: a pixel's share of full scale is
+    (stored / 65535)² or stored / 65535, so a saturated pixel reads 1.
+    """
+    with tifffile.TiffFile(path) as tif:
+        meta = tif.mdgel_metadata
+        if meta is None:
+            raise ValueError(
+                f"{Path(path).name} is not a Molecular Dynamics .gel file (no MD tags)"
+            )
+        stored = np.asarray(tif.pages[0].asarray(), dtype=np.float64)  # the page as written
+    share = stored / _MD_STORED_MAX
+    if meta["FileTag"] == _MD_SQUARE_ROOT:
+        share = share**2
+    elif meta["FileTag"] != _MD_LINEAR:
+        share = stored / (float(stored.max()) or 1.0)
+    return np.clip(share, 0.0, 1.0)
+
+
+#: Up to this many pages without a channel axis are read as channels; more is a stack, not a blot.
+_MAX_PAGES = 8
+
+
 @dataclass
 class BlotImage:
     """An image file's pixels: (rows, columns) or (rows, columns, colour), native dtype."""
@@ -248,11 +285,18 @@ class BlotImage:
 
     @classmethod
     def from_file(cls, path: str | Path) -> BlotImage:
+        if Path(path).suffix.lower() == ".gel":
+            return cls(raw=read_md_gel(path), path=Path(path), channel_names=[])
         data = read_image(path)
         names = list(data.channel_names)
-        planes = [
-            data.plane(c=c) for c in range(data.sizes["C"]) if not names or names[c] != "Alpha"
-        ]
+        sizes = data.sizes
+        if sizes["C"] == 1 and 1 < sizes["Z"] * sizes["T"] <= _MAX_PAGES:
+            # Pages with no channel axis in the metadata: a blot has no z-stack or time
+            # series, so each page is a detector channel (a 700/800 export without names).
+            planes = [data.plane(z=z, t=t) for t in range(sizes["T"]) for z in range(sizes["Z"])]
+            return cls(raw=np.stack(planes, axis=-1), path=Path(path),
+                       channel_names=[f"Page {i + 1}" for i in range(len(planes))])  # fmt: skip
+        planes = [data.plane(c=c) for c in range(sizes["C"]) if not names or names[c] != "Alpha"]
         names = [n for n in names if n != "Alpha"]
         raw = planes[0] if len(planes) == 1 else np.stack(planes, axis=-1)
         return cls(raw=raw, path=Path(path), channel_names=names)
@@ -280,6 +324,17 @@ class BlotImage:
     @property
     def is_colour(self) -> bool:
         return self.raw.ndim == 3
+
+    @property
+    def separate_channels(self) -> bool:
+        """Whether its channels are separate images (fluorescence), not one colour picture."""
+        return self.is_colour and signal.separate_channels(
+            self.channel_names, int(self.raw.shape[2])
+        )
+
+    def channel_label(self, index: int) -> str:
+        names = self.channel_names
+        return names[index] if index < len(names) and names[index] else f"Channel {index + 1}"
 
     @property
     def shape(self) -> tuple[int, int]:

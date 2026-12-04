@@ -135,12 +135,16 @@ class Item:
 
 
 #: What a fix link says, for fixes that read better than "Fix".
-_FIX_LABELS = {"exclude_specks": "Exclude them", "fit_peaks": "Fit peaks"}
+_FIX_LABELS = {
+    "exclude_specks": "Exclude them",
+    "fit_peaks": "Fit peaks",
+    "measure_on": "Measure it there",
+}
 
 
 def _issue(issue: Issue) -> Item:
     mark = Mark.INFO if issue.severity == Severity.INFO else Mark.WARN
-    label = _FIX_LABELS.get(issue.fix, "Fix") if issue.fix else ""
+    label = _FIX_LABELS.get(issue.fix.partition(":")[0], "Fix") if issue.fix else ""
     return Item(mark, issue.message, issue.fix, label)
 
 
@@ -283,7 +287,13 @@ def _bands(s: BlotSession) -> list[Item]:
         lanes = len({b.lane for b in m.bands})
         items.append(Item(Mark.OK, f"{len(m.bands)} bands in {lanes} lanes"))
     return items + _issues(
-        s, qc.no_bands, qc.saturated_bands, qc.faint_bands, qc.specks_in_lanes, qc.touching_bands
+        s,
+        qc.no_bands,
+        qc.saturated_bands,
+        qc.faint_bands,
+        qc.specks_in_lanes,
+        qc.exposures,
+        qc.touching_bands,
     )
 
 

@@ -164,6 +164,30 @@ class Derivations:
             self._totals[key] = whole_lanes(placed, m.lanes, index)
         return self._totals[key]
 
+    def traces_on(self, m: Membrane, key: str) -> list[LaneTrace]:
+        """The lanes traced on another image of the membrane (``ImageEntry.key``), lined up onto
+        the measured image; the measured image's own traces for its key or an unknown one.
+        """
+        index = next((i for i, e in enumerate(m.images) if e.key == key), m.active)
+        if index == m.active:
+            return self.traces(m)
+        placed = self.placed(m, index)
+        if placed is None or not m.lanes.lanes:
+            return []
+        background, params = method_of(m, "background")
+        entry = self.entry_as_measured(m, index)
+        cache = (
+            *_source_key(entry),
+            entry.placement,
+            m.lanes,
+            background.id,
+            tuple(sorted(params.items())),
+        )
+        if cache not in self._traces:
+            filled = replace(placed, signal=np.nan_to_num(placed.signal))
+            self._traces[cache] = trace_lanes(filled, m.lanes, background, params)
+        return self._traces[cache]
+
     def traces(self, m: Membrane) -> list[LaneTrace]:
         measured, entry = self.measured(m), m.image
         if measured is None or entry is None:
@@ -216,12 +240,13 @@ class Derivations:
                 traces[lane].corrected,
                 finder.find(traces[lane].corrected, traces[lane].strip, params),
                 params,
+                traces[lane].saturated,
             )
         ]  # fmt: skip
         if len(samples) >= 2:  # noqa: PLR2004 - a row needs two lanes
             rows = band_rows(
                 [traces[i].corrected for i in samples], [traces[i].strip for i in samples],
-                finder, params,
+                finder, params, [traces[i].saturated for i in samples],
             )  # fmt: skip
             for lane in samples:
                 trace = traces[lane]

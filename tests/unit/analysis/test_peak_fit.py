@@ -86,3 +86,10 @@ def test_touching_bands_offer_fitting_peaks_once(tmp_path):
     assert session.apply_fix("fit_peaks")
     assert session.method("integrate")[0].id == "peak_fit"
     assert not [i for i in session.issues() if i.fix == "fit_peaks"]
+
+
+def test_a_saturated_band_is_never_split():
+    profile = _noisy(np.minimum(_gauss(100, 5, 1.0), 0.6))  # a clipped band: flat top
+    peaks = [Peak(100, 85, 116)]
+    clipped = profile > 0.59
+    assert split_doublets(profile, peaks, clipped) == peaks
