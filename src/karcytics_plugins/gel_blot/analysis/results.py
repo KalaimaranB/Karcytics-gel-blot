@@ -95,6 +95,12 @@ class ResultTable:
             )
         out = pd.DataFrame(records, columns=[c for c in _columns(plan) if c != "fold_change"])
         out["fold_change"] = _fold_change(out, normalization.control_lane)
+        if normalization.control_lane is not None and not out.empty:
+            missing = out["fold_change"].isna() & out["normalized"].notna()
+            out.loc[missing, "flags"] = [
+                "; ".join(f for f in (flags, "no measurable band in the control lane") if f)
+                for flags in out.loc[missing, "flags"]
+            ]
         return cls(out[_columns(plan)])
 
 

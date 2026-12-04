@@ -166,3 +166,14 @@ def test_sample_lanes_share_their_band_rows():
     samples = [i for i in range(len(m.lanes)) if i not in m.lane_plan().indices(LaneKind.LADDER)]
     windows = [{(b.top, b.bottom) for b in m.lane_bands(i)} for i in samples]
     assert len(samples) >= 2 and windows[0] and all(w == windows[0] for w in windows)
+
+
+def test_a_target_the_control_lane_lacks_is_flagged(tmp_path):  # 5.3
+    bands = (Band(1, "T", 50, 0.4, 3.0), Band(2, "T", 50, 0.6, 3.0))
+    blot = make_blot(BlotSpec(n_lanes=3, bands=bands))
+    session = _open(blot, tmp_path)
+    session.set_normalization(Normalization("", 1))  # lane 2 is the control: it has T
+    assert not session.results().frame["flags"].str.contains("control lane").any()
+    session.set_normalization(Normalization("", None))
+    frame = session.results().frame
+    assert frame["fold_change"].isna().all() and not frame["flags"].str.contains("control").any()
