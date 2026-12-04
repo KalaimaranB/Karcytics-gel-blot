@@ -49,3 +49,16 @@ def test_corners_and_lighting_are_saved_with_the_workflow(tmp_path):
     entry = ImageEntry("x.png", corners=TRUE, flatten=True)
     again = ImageEntry.from_dict(entry.to_dict())
     assert again.corners == TRUE and again.flatten
+
+
+def test_evening_out_the_light_changes_the_traces_even_with_the_same_lanes(tmp_path):
+    from dataclasses import replace
+
+    session = BlotSession()
+    session.open_image(_photo_file(tmp_path))
+    m = session.membrane
+    flat = m.with_entry(
+        m.active, replace(m.image, flatten=True)
+    )  # same lanes, only the light differs
+    before, after = session.derive.traces(m), session.derive.traces(flat)
+    assert before and not np.allclose(before[0].profile, after[0].profile)

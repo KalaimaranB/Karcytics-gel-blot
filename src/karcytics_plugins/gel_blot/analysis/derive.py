@@ -45,6 +45,18 @@ def method_of(m: Membrane, family: str) -> tuple[Any, dict[str, Any]]:
     return method, registry.params(method.id, choice.values if choice else None)
 
 
+def _source_key(entry: ImageEntry) -> tuple[Any, ...]:
+    """Everything about an image entry that changes its measured pixels (a cache key)."""
+    return (
+        entry.path,
+        entry.corners,
+        entry.flatten,
+        entry.channel,
+        entry.orientation,
+        entry.exclusions,
+    )
+
+
 class Derivations:
     def __init__(self, loader: ImageLoader) -> None:
         self._loader = loader
@@ -113,14 +125,7 @@ class Derivations:
         if image is None:
             return None
         entry = self.entry_as_measured(m, index)
-        key = (
-            entry.path,
-            entry.corners,
-            entry.flatten,
-            entry.channel,
-            entry.orientation,
-            entry.exclusions,
-        )
+        key = _source_key(entry)
         if key not in self._measured:
             self._measured[key] = without_exclusions(measure(image, entry), entry.exclusions)
         return self._measured[key]
@@ -135,7 +140,7 @@ class Derivations:
             return reference
         entry = self.entry_as_measured(m, index)
         shape = (int(reference.signal.shape[0]), int(reference.signal.shape[1]))
-        key = (entry.path, entry.channel, entry.orientation, placement, shape)
+        key = (*_source_key(entry), placement, shape)
         if key not in self._placed:
             self._placed[key] = Measured(
                 signal=warp_onto(own.signal, placement, shape),
@@ -151,7 +156,7 @@ class Derivations:
             return None
         index = indices[0]
         entry = self.entry_as_measured(m, index)
-        key = (entry.path, entry.channel, entry.orientation, entry.placement, m.lanes)
+        key = (*_source_key(entry), entry.placement, m.lanes)
         if key not in self._totals:
             placed = self.placed(m, index)
             if placed is None:
@@ -165,10 +170,7 @@ class Derivations:
             return []
         background, params = method_of(m, "background")
         key = (
-            entry.path,
-            entry.channel,
-            entry.orientation,
-            entry.exclusions,
+            *_source_key(entry),
             m.lanes,
             background.id,
             tuple(sorted(params.items())),
