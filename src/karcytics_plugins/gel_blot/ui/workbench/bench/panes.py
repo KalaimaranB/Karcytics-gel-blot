@@ -455,7 +455,12 @@ class TracePane(Pane):
         if self._ladder:
             ladders = m.plan.indices(LaneKind.LADDER)
             return ladders[0] if ladders else None
-        return self.selection.lane
+        if self.selection.lane is not None:
+            return self.selection.lane
+        # nothing clicked yet: the first sample lane, not an empty pane
+        marks = set(m.plan.indices(LaneKind.LADDER))
+        samples = [i for i in range(len(m.lanes)) if i not in marks]
+        return samples[0] if samples else (0 if len(m.lanes) else None)
 
     def refresh(self) -> None:
         m, lane = self.session.membrane, self._lane()
@@ -467,7 +472,11 @@ class TracePane(Pane):
             )
             return
         self.trace.set_trace(traces[lane], m.lane_bands(lane), "")
-        what = "ladder marks" if self._ladder else "background dashed · band areas shaded"
+        what = (
+            "ladder marks"
+            if self._ladder
+            else "background dashed · band areas shaded · click a lane for another"
+        )
         self.header.set_note(f"{m.plan.lane_name(lane)} · {what}")
 
 

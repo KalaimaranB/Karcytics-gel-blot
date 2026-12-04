@@ -93,8 +93,9 @@ def test_a_frame_cut_close_to_the_lanes_still_finds_three_lanes(real_image):
 
 
 def test_the_sample_lanes_share_rows_that_do_not_touch(real_image):
-    """On the user's frame, lanes 1 and 2 are measured over the same rows, and a shoulder below a
-    band (under the 250 and 382 bands) joins it rather than stacking a second box against it.
+    """On the user's frame, lanes 1 and 2 are measured over the same rows, a shoulder below a
+    band (under the 250 and 382 bands) joins it rather than stacking a second box against it, and
+    a bump on the smear below 382 that rises less than the noise threshold (~467) is not a band.
     """
     from karcytics_plugins.gel_blot.analysis.model.geometry import Rect
     from karcytics_plugins.gel_blot.analysis.model.plan import LoadingPlan
@@ -113,8 +114,10 @@ def test_the_sample_lanes_share_rows_that_do_not_touch(real_image):
     assert rows[0] == rows[1]
     assert all(above[1] < below[0] for above, below in zip(rows[0], rows[0][1:], strict=False))
     assert [b.position for b in m.lane_bands(0)] == pytest.approx(
-        (154, 249, 324, 382, 467, 519, 597), abs=6
+        (154, 249, 324, 382, 519, 597), abs=6
     )
+    big = next(b for b in m.lane_bands(0) if abs(b.position - 382) <= 6)
+    assert big.bottom - big.top < 60  # the band, not the smear under it
 
 
 def test_the_ponceau_photo_membrane_is_found_and_squared_up(real_image):  # 4.2

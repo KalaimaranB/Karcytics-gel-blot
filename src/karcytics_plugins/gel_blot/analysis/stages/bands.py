@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 import numpy as np
@@ -23,6 +23,13 @@ class Peak:
     position: int
     top: int
     bottom: int
+    #: Rows a close partner is looked for in (wider than the window: a weak partner on one
+    #: side is left out of the window, as a smear is); None: the window.
+    reach: tuple[int, int] | None = field(default=None, compare=False)
+
+    @property
+    def search(self) -> tuple[int, int]:
+        return self.reach if self.reach is not None else (self.top, self.bottom)
 
 
 class BandFinder(Method, Protocol):
@@ -127,11 +134,13 @@ class PeakBands:
     ) -> list[Peak]:
         n = len(corrected)
         noise = noise_level(corrected)
+        rise = noise * float(params["min_snr"])
         peaks, props = detect_peaks(
             corrected,
-            min_peak_height=max(0.02, noise * float(params["min_snr"])),
+            min_peak_height=max(0.02, rise),
             min_peak_distance=int(params["min_distance"]),
-            min_prominence=max(0.005, noise * 1.5),
+            # how far it rises above what's around it: a bump on a smear rises little
+            min_prominence=max(0.005, rise),
             max_peak_width=float(params["max_width"]),
             min_peak_width=float(params["min_width"]),
         )
@@ -143,10 +152,13 @@ class PeakBands:
             if _band_likeness_score(strip, int(peak)) < max(0.002, noise * 0.8):
                 continue
             left, right = float(props["left_ips"][i]), float(props["right_ips"][i])
+            top, bottom = _window(corrected, int(peak), left, right)
             centre, width = (left + right) / 2, right - left
-            top = max(0, int(np.floor(centre - width)))
-            bottom = min(n, int(np.ceil(centre + width)) + 1)
-            found.append(Peak(int(peak), top, bottom))
+            reach = (
+                max(0, int(np.floor(centre - width))),
+                min(n, int(np.ceil(centre + width)) + 1),
+            )
+            found.append(Peak(int(peak), top, bottom, reach))
         return found
 
     def describe(self, params: dict[str, Any]) -> MethodStep:
@@ -168,6 +180,28 @@ class PeakBands:
 
 
 BAND_FINDERS.register(PeakBands())
+
+_PLATEAU = 0.99  # rows this close to the peak's height are its flat top (a saturated band)
+
+
+def _window(
+    corrected: NDArray[np.float64], peak: int, left: float, right: float
+) -> tuple[int, int]:
+    """A band's rows: two half-widths (at half its rise) beyond its top on each side.
+
+    The half-width is the narrower side's: a smear or a weak neighbour
+    lifts one side above half height and would double the window there.
+    For a clean, symmetric band it is the same as ±1 full width at half
+    maximum about its centre (about ±2.35 σ of a Gaussian, 98% of it).
+    """
+    n, height = len(corrected), float(corrected[peak])
+    lo = hi = peak
+    while lo > 0 and corrected[lo - 1] >= _PLATEAU * height:
+        lo -= 1
+    while hi < n - 1 and corrected[hi + 1] >= _PLATEAU * height:
+        hi += 1
+    half = max(1.0, min(lo - left, right - hi))
+    return max(0, int(np.floor(lo - 2 * half))), min(n, int(np.ceil(hi + 2 * half)) + 1)
 
 
 def band_rows(
@@ -217,8 +251,12 @@ def split_at_valleys(
         if merged and _shoulder(corrected, merged[-1], peak):
             upper = merged[-1]
             higher = max(upper, peak, key=lambda p: corrected[p.position])
+            (ua, ub), (pa, pb) = upper.search, peak.search
             merged[-1] = Peak(
-                higher.position, min(upper.top, peak.top), max(upper.bottom, peak.bottom)
+                higher.position,
+                min(upper.top, peak.top),
+                max(upper.bottom, peak.bottom),
+                (min(ua, pa), max(ub, pb)),
             )
         else:
             merged.append(peak)
@@ -229,8 +267,8 @@ def split_at_valleys(
             continue
         between = corrected[upper.position : lower.position + 1]
         cut = upper.position + int(np.argmin(between)) if between.size else lower.top
-        out[i] = Peak(upper.position, upper.top, max(cut, upper.position + 1))
-        out[i + 1] = Peak(lower.position, max(cut, upper.position + 1), lower.bottom)
+        out[i] = Peak(upper.position, upper.top, max(cut, upper.position + 1), upper.reach)
+        out[i + 1] = Peak(lower.position, max(cut, upper.position + 1), lower.bottom, lower.reach)
     if params is not None and params.get("doublets", False):
         out = split_doublets(corrected, out, clipped)
     return out
@@ -252,12 +290,14 @@ def split_doublets(
         if clipped is not None and clipped[max(0, peak.top) : peak.bottom].any():
             out.append(peak)
             continue
-        pair = peak_fit.resolve(corrected, peak.top, peak.bottom, noise)
+        floor = max(out[-1].bottom if out else 0, 0)
+        ceiling = ordered[i + 1].top if i + 1 < len(ordered) else len(corrected)
+        lo, hi = peak.search
+        lo, hi = max(min(lo, peak.top), floor), min(max(hi, peak.bottom), ceiling)
+        pair = peak_fit.resolve(corrected, lo, hi, noise)
         if pair is None:
             out.append(peak)
             continue
-        floor = max(out[-1].bottom if out else 0, 0)
-        ceiling = ordered[i + 1].top if i + 1 < len(ordered) else len(corrected)
         (pa, ta, ba), (pb, tb, bb) = pair
         out.append(Peak(pa, max(ta, floor), ba))
         out.append(Peak(pb, tb, min(bb, ceiling)))

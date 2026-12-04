@@ -71,7 +71,12 @@ def test_equal_lanes_respect_the_region():
 
 
 def test_default_bands_match_the_legacy_analyze_lane():
-    """Same profile, background (the rolling minimum), peaks and areas as the wizard's engine."""
+    """Same profile, background (the rolling minimum) and peaks as the wizard's engine.
+
+    The areas differ by design where a band is lopsided: the window takes the
+    narrower side's half-width (a smear on one side no longer widens it), so
+    an area is never more than the wizard's and only slightly less.
+    """
     blot = _blot()
     grey = blot.image / blot.full_scale
     signal = 1.0 - grey
@@ -91,7 +96,9 @@ def test_default_bands_match_the_legacy_analyze_lane():
         peaks = BAND_FINDERS.default.find(corrected, strip(signal, lane, 0, h), params)
         assert [p.position for p in peaks] == [b.position for b in legacy]
         areas = [INTEGRATORS.default.integrate(corrected, p.top, p.bottom, {}) for p in peaks]
-        np.testing.assert_allclose(areas, [b.integrated_intensity for b in legacy], rtol=1e-9)
+        wizard = np.array([b.integrated_intensity for b in legacy])
+        assert np.all(np.asarray(areas) <= wizard * (1 + 1e-9))
+        np.testing.assert_allclose(areas, wizard, rtol=0.05)
 
 
 def test_overlapping_band_windows_are_cut_at_the_valley():
