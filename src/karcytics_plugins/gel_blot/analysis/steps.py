@@ -134,9 +134,14 @@ class Item:
     fix_label: str = ""
 
 
+#: What a fix link says, for fixes that read better than "Fix".
+_FIX_LABELS = {"exclude_specks": "Exclude them", "fit_peaks": "Fit peaks"}
+
+
 def _issue(issue: Issue) -> Item:
     mark = Mark.INFO if issue.severity == Severity.INFO else Mark.WARN
-    return Item(mark, issue.message, issue.fix, "Fix" if issue.fix else "")
+    label = _FIX_LABELS.get(issue.fix, "Fix") if issue.fix else ""
+    return Item(mark, issue.message, issue.fix, label)
 
 
 def _issues(session: BlotSession, *checks: qc.Check) -> list[Item]:
@@ -204,7 +209,7 @@ def _crop(s: BlotSession) -> list[Item]:
         if count
         else Item(Mark.INFO, "Nothing excluded")
     )
-    return items
+    return items + _issues(s, qc.specks_in_lanes)
 
 
 def _place(s: BlotSession) -> list[Item]:
@@ -277,7 +282,9 @@ def _bands(s: BlotSession) -> list[Item]:
     if m.bands:
         lanes = len({b.lane for b in m.bands})
         items.append(Item(Mark.OK, f"{len(m.bands)} bands in {lanes} lanes"))
-    return items + _issues(s, qc.no_bands, qc.saturated_bands, qc.faint_bands)
+    return items + _issues(
+        s, qc.no_bands, qc.saturated_bands, qc.faint_bands, qc.specks_in_lanes, qc.touching_bands
+    )
 
 
 _ROLE_WORDS = {

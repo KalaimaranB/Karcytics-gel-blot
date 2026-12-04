@@ -50,6 +50,7 @@ class QCContext:
     normalizer_id: str
     totals: LaneTotals | None = None
     integrator_id: str = "window"
+    specks: int = 0  # dust and stray spots found inside lanes, not yet excluded
 
 
 Check = Callable[[QCContext], list[Issue]]
@@ -157,6 +158,25 @@ def faint_bands(ctx: QCContext) -> list[Issue]:
             target=str(r.target),
         )
         for r in faint.itertuples(index=False)
+    ]
+
+
+def specks_in_lanes(ctx: QCContext) -> list[Issue]:
+    if not ctx.specks:
+        return []
+    what = (
+        "A speck of dust (or a stray spot)"
+        if ctx.specks == 1
+        else f"{ctx.specks} specks of dust or stray spots"
+    )
+    return [
+        Issue(
+            Stage.IMAGES,
+            Severity.WARNING,
+            f"{what} inside the lanes would be counted as signal. Excluding fills each from its "
+            "sides, so it adds nothing.",
+            fix="exclude_specks",
+        )
     ]
 
 
@@ -313,6 +333,7 @@ CHECKS: list[Check] = [
     no_bands,
     saturated_bands,
     faint_bands,
+    specks_in_lanes,
     touching_bands,
     normalization_choices,
     unplaced_images,

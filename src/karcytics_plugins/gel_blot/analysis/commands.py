@@ -216,6 +216,13 @@ class ImageCommands:
             "Exclude region", replace(entry, exclusions=(*entry.exclusions, rect))
         )
 
+    def exclude_all(self, rects: list[Rect], label: str = "Exclude specks") -> bool:
+        """Leave every rectangle in `rects` out, as one step."""
+        entry = self._entry()
+        if entry is None or not rects:
+            return False
+        return self._edit(label, replace(entry, exclusions=(*entry.exclusions, *rects)))
+
     def clear_exclusions(self) -> bool:
         entry = self._entry()
         return (

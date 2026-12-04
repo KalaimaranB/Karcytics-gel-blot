@@ -132,3 +132,13 @@ def test_the_ponceau_photo_membrane_is_found_and_squared_up(real_image):  # 4.2
     assert sides[0] == pytest.approx(sides[2], rel=0.1) and sides[1] == pytest.approx(
         sides[3], rel=0.1
     )
+
+
+def test_dust_on_the_chemi_image_is_found_only_as_a_few_specks(real_image):  # 4.8
+    from karcytics_plugins.gel_blot.analysis.session import BlotSession, specks
+
+    session = BlotSession()
+    session.open_image(real_image("western_chemi_01.png"))
+    found = specks(session)
+    assert 1 <= len(found) <= 8  # a few black dots, not the bands
+    assert all(r.width <= 20 and r.height <= 20 for r in found)

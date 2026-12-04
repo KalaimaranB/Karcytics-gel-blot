@@ -25,10 +25,12 @@ from karcytics_sdk.plugin.history import UndoHistory
 
 from .. import citations  # noqa: F401  (registers the citations the stages name)
 from . import assays
+from .artifacts import find_specks
 from .assays import Assay
 from .commands import BandCommands, LaneCommands, MembraneImages
 from .derive import REGISTRIES, Derivations, ImageLoader, method_of
 from .model.exposure import exposure_seconds
+from .model.geometry import Rect
 from .model.image import BlotImage, ImageEntry, Measured, auto_orientation
 from .model.membrane import Membrane, Normalization, StageChoice
 from .model.plan import LaneKind, LoadingPlan
@@ -206,6 +208,7 @@ class BlotSession:
             "auto_orient": self.images.auto_orient,
             "total_protein": lambda: self.normalise_by("total_protein"),
             "fit_peaks": lambda: self.set_choice("integrate", "peak_fit"),
+            "exclude_specks": lambda: self.images.exclude_all(specks(self)),
         }
         return fixes[fix]() if fix in fixes else False
 
@@ -286,10 +289,17 @@ class BlotSession:
             normalizer_id=self.method("normalize")[0].id,
             totals=self.lane_totals() if has_image else None,
             integrator_id=self.method("integrate")[0].id,
+            specks=len(specks(self)) if has_image else 0,
         )
 
     def issues(self) -> list[Issue]:
         return cast(list[Issue], self._memo("issues", lambda: run_checks(self.qc_context())))
+
+
+def specks(session: BlotSession) -> list[Rect]:
+    """Dust and stray spots inside the lanes of the measured image, not yet excluded."""
+    measured = session.measured()
+    return find_specks(measured.signal, session.membrane.lanes) if measured is not None else []
 
 
 def _changed_stages(old: Membrane, new: Membrane) -> set[Stage]:
