@@ -19,6 +19,7 @@ AUTO = "auto"
 LUMINANCE = "luminance"
 
 _LUMINANCE_WEIGHTS = np.array([0.2125, 0.7154, 0.0721])  # ITU-R BT.709, as skimage.rgb2gray
+_FLOAT_HEADROOM = 1e-6
 _COLOUR_SAMPLES = (3, 4)  # RGB and RGBA: one colour picture, not separate detector channels
 _SAME_PICTURE = 0.02  # channels within 2 % of full scale of each other are one grey picture
 
@@ -38,7 +39,12 @@ def detector_max(raw: NDArray) -> float:
     and for light bands a lower ceiling only rescales every value alike.
     """
     if not np.issubdtype(raw.dtype, np.integer):
-        return 1.0
+        # Float exports carry no detector ceiling. In [0, 1] they are already a share of full
+        # scale; beyond it (LI-COR's float intensities run to thousands) the brightest pixel
+        # sets the scale, just above it, so nothing is called saturated for want of a ceiling.
+        finite = raw[np.isfinite(raw)]
+        brightest = float(finite.max()) if finite.size else 0.0
+        return 1.0 if brightest <= 1.0 else brightest * (1 + _FLOAT_HEADROOM)
     if raw.dtype.itemsize == 2:  # noqa: PLR2004 - 16-bit containers
         brightest = int(raw.max()) if raw.size else 0
         for bits in _NARROW_DETECTORS:
@@ -50,11 +56,16 @@ def detector_max(raw: NDArray) -> float:
 _COLOUR_NAMES = frozenset({"Red", "Green", "Blue", "Alpha"})
 
 
-def separate_channels(names: list[str], samples: int) -> bool:
+def separate_channels(names: list[str], samples: int, eight_bit: bool = False) -> bool:
     """Whether a file's channels are separate detector channels (LI-COR 700/800, iBright,
     Azure), each its own image of the membrane, rather than one colour picture.
+
+    Three or four 8-bit samples are a colour picture (a photo, an RGB overlay), whatever the
+    file calls them: detector channels are stored at 16 bits or as floats.
     """
     if samples < 2:  # noqa: PLR2004 - one channel is a grey image
+        return False
+    if eight_bit and samples in _COLOUR_SAMPLES:
         return False
     if names:
         return not set(names) <= _COLOUR_NAMES

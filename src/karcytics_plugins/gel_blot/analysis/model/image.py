@@ -329,7 +329,7 @@ class BlotImage:
     def separate_channels(self) -> bool:
         """Whether its channels are separate images (fluorescence), not one colour picture."""
         return self.is_colour and signal.separate_channels(
-            self.channel_names, int(self.raw.shape[2])
+            self.channel_names, int(self.raw.shape[2]), eight_bit=self.raw.dtype == np.uint8
         )
 
     def channel_label(self, index: int) -> str:

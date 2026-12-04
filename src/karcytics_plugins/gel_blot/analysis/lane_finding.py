@@ -25,6 +25,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.ndimage import gaussian_filter1d, grey_opening
 from scipy.signal import find_peaks
+from scipy.stats import spearmanr
 
 from .baselines import als_baseline
 
@@ -35,11 +36,15 @@ _MIN_PITCH_PX = 12
 _ALIKE = 0.0  # at the pitch, the profile must look like itself shifted (a positive correlation)
 _TREND_SHARE = 8  # a trend spans more than this share of the width (as a smoothing σ)
 _WINDOW_PER_PITCH = 1.3  # the opening's width, in pitches: wider than a lane, narrower than two
+_STRONG_REFERENCE = 90  # hill strength is measured against this percentile of the hills
 _STRONG = 0.25  # without a count, hills this share of the strongest are lanes for certain
 _ABOVE_NOISE = 4.0  # a comb position is a lane when its hill is this many noise levels high
 _SNAP = 0.3  # a comb position looks this share of a pitch either way for its hill
 _APART = 0.6  # two lanes' centres are at least this share of a pitch apart
 _VALLEY = 0.5  # two hills are one lane when the valley between them stays above this share
+_MUCH_WIDER = 2.5  # an autocorrelation pitch this many hill spacings wide is the imbalance's
+_MIN_CYCLES = 3  # fewer repeats across the width than this is an imbalance, not lanes
+_HARMONIC_SHARE = 0.5  # the lanes' repeat has at least this share of the strongest repeat's power
 _GAP_PITCHES = 1.5  # with a count, a gap this many pitches wide holds an empty lane
 _NARROW = 0.4  # without a count, a lane narrower than this share of the typical lane is a speck
 EDGE_SHARE = 0.25
@@ -73,7 +78,58 @@ def lane_pitch(profile: NDArray[np.float64]) -> int | None:
     search = auto[_MIN_PITCH_PX : max(int(len(auto) * 0.8), _MIN_PITCH_PX + 3)]
     peaks, _ = find_peaks(search, prominence=0.05)
     alike = [int(p) for p in peaks if search[p] > _ALIKE]
-    return alike[0] + _MIN_PITCH_PX if alike else None
+    from_auto = alike[0] + _MIN_PITCH_PX if alike else None
+    spacing = _comb_period(centred)
+    if spacing is not None and (from_auto is None or from_auto > _MUCH_WIDER * spacing):
+        # Many narrow lanes with a bright half and a faint half: the broad imbalance pulls the
+        # whole autocorrelation below zero, so its first clear peak is far too wide. The comb's
+        # own repeat in the spectrum says the pitch.
+        return spacing
+    return from_auto
+
+
+def _comb_period(centred: NDArray[np.float64]) -> int | None:
+    """The pitch from the profile's spectrum: the lowest strong repeat above the slow imbalance.
+
+    A comb of lanes is a peak in the power spectrum at (width / pitch)
+    cycles, often with a harmonic at twice that (a dip in each lane's top
+    makes two hills per lane). The lowest frequency with at least
+    ``_HARMONIC_SHARE`` of the strongest peak's power is the lanes' repeat;
+    fewer than ``_MIN_CYCLES`` cycles across the width is the imbalance, not lanes.
+    """
+    n = len(centred)
+    power = np.abs(np.fft.rfft(centred * np.hanning(n))) ** 2
+    top = min(len(power) - 1, n // _MIN_PITCH_PX)
+    if top <= _MIN_CYCLES:
+        return None
+    band = power[_MIN_CYCLES : top + 1]
+    peaks, _ = find_peaks(band)
+    if not len(peaks):
+        return None
+    strongest = float(band[peaks].max())
+    first = next(int(p) for p in peaks if band[p] >= _HARMONIC_SHARE * strongest)
+    k = first + _MIN_CYCLES
+    # the peak's true position between bins (parabolic), for a pitch to the column
+    lo, mid, hi = power[k - 1], power[k], power[k + 1] if k + 1 < len(power) else power[k]
+    shift = 0.5 * (lo - hi) / (lo - 2 * mid + hi) if (lo - 2 * mid + hi) != 0 else 0.0
+    period = int(round(n / (k + shift)))
+    # Two hills per lane make the second harmonic the strongest: the lanes repeat at twice that
+    # when the profile, its slow trend off, matches itself better shifted by 2p than by p.
+    if 2 * period < n // 2 and _alike_at(centred, 2 * period) > _alike_at(centred, period):
+        return 2 * period
+    return period
+
+
+def _alike_at(profile: NDArray[np.float64], shift: int) -> float:
+    """How alike `profile` is to itself shifted by `shift`, trends broader than 2×shift off.
+
+    A rank correlation (Spearman), so one big blob or edge can't outweigh every lane.
+    """
+    detail = profile - gaussian_filter1d(profile, 2.0 * shift)
+    a, b = detail[:-shift], detail[shift:]
+    if a.std() == 0 or b.std() == 0:
+        return 0.0
+    return float(spearmanr(a, b).statistic)
 
 
 def top_hat(profile: NDArray[np.float64], window: int) -> NDArray[np.float64]:
@@ -219,9 +275,14 @@ def find_lanes(
         return []
     prominence = props["prominences"]
     peaks = np.array([_middle(hills, int(p)) for p in peaks])
-    strong = [
-        int(p) for p, v in zip(peaks, prominence, strict=True) if v >= _STRONG * prominence.max()
-    ]
+    # Against a high percentile of the hills, not the tallest: one dark blob or smear would
+    # otherwise be the only "strong" hill and every lane would be measured against it.
+    reference = (
+        float(np.percentile(prominence, _STRONG_REFERENCE))
+        if len(prominence) > 2
+        else prominence.max()
+    )  # noqa: PLR2004 - a percentile of two hills is the tallest
+    strong = [int(p) for p, v in zip(peaks, prominence, strict=True) if v >= _STRONG * reference]
     centres, pitch = _filled(hills, strong, pitch, _ABOVE_NOISE * noise)
     centres = _distinct(hills, centres)
     if count:

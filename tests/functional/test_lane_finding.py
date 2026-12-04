@@ -86,3 +86,22 @@ def test_the_session_measures_lanes_no_wider_than_the_lanes_on_the_gel(tmp_path)
     lanes = session.membrane.lanes.lanes
     assert len(lanes) == 7
     assert all(lane.width <= 1.5 * sample_spec().lane_width_px for lane in lanes)
+
+
+@pytest.mark.parametrize("counted", [False, True], ids=["auto", "counted"])
+def test_many_narrow_lanes_with_a_bright_half_and_a_dark_blob(counted):
+    """An EMSA-like gel (seen on a real Typhoon scan): 16 narrow lanes, the left half far
+    brighter than the right, and a dark blob beside them. The broad imbalance pulls the
+    autocorrelation below zero and the blob outweighs every lane; neither may hide the lanes.
+    """
+    amounts = (0.6,) * 8 + (0.12,) * 8
+    spec = _one_band(amounts, lane_pitch_px=34, lane_width_px=22, margin_px=60, noise=0.002)
+    blot = make_blot(spec)
+    signal = _signal(blot)
+    ys, xs = np.mgrid[0 : signal.shape[0], 0 : signal.shape[1]]
+    blob = ((xs - 25) ** 2 / 15**2 + (ys - 200) ** 2 / 25**2) <= 1  # a dark smear left of the lanes
+    signal[blob] = 1.0
+    found = find_lanes(signal, 16 if counted else None)
+    centres = [(left + right) / 2 for left, right in found]
+    hits = [min(abs(c - t) for c in centres) <= 5 for t in blot.lane_centres]
+    assert sum(hits) >= 15  # every lane, or all but one
