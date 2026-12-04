@@ -177,3 +177,20 @@ def test_a_target_the_control_lane_lacks_is_flagged(tmp_path):  # 5.3
     session.set_normalization(Normalization("", None))
     frame = session.results().frame
     assert frame["fold_change"].isna().all() and not frame["flags"].str.contains("control").any()
+
+
+@pytest.mark.parametrize("method", ["lane_edges", "linear"])
+@pytest.mark.parametrize("slope", [0.0, 0.4])
+def test_lane_edge_and_straight_line_backgrounds_keep_fold_changes(tmp_path, method, slope):  # 5.1
+    blot = _dose_series(background_slope=slope, noise=0.002, seed=5)
+    session = _open(blot, tmp_path)
+    session.set_choice("background", method)
+    assert _folds(session, blot) == pytest.approx(_true_folds(blot), rel=0.05)
+
+
+def test_the_lane_edge_background_reads_the_membrane_between_lanes(tmp_path):  # 5.1
+    blot = _dose_series(background_slope=0.4)
+    session = _open(blot, tmp_path)
+    session.set_choice("background", "lane_edges")
+    area = _area(session, blot, (2, "A"))["area"] * blot.full_scale
+    assert area == pytest.approx(blot.true_area[(2, "A")], rel=0.05)

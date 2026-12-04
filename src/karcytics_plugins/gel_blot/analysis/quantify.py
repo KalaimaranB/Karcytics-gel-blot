@@ -40,17 +40,53 @@ class LaneTrace:
         return np.maximum(self.profile - self.baseline, 0.0)
 
 
+#: Columns between the lane and the membrane read beside it (the lane's blurred edge).
+_BESIDE_MARGIN = 2
+#: At most this many columns are read on each side of a lane.
+_BESIDE_WIDTH = 8
+
+
+def beside_lane(
+    signal: NDArray[np.float64], lanes: LaneGeometry, index: int
+) -> NDArray[np.float64]:
+    """The bare membrane just left and right of lane `index`, row by row (NaN with no room).
+
+    Never reaches into a neighbouring lane: only the columns between this
+    lane's edge (plus a small margin) and the neighbour's are read.
+    """
+    w = signal.shape[1]
+    lane = lanes.lanes[index]
+    left_limit = lanes.lanes[index - 1].right if index > 0 else 0
+    right_limit = lanes.lanes[index + 1].left if index + 1 < len(lanes.lanes) else w
+    left = range(
+        max(left_limit, lane.left - _BESIDE_MARGIN - _BESIDE_WIDTH),
+        max(0, lane.left - _BESIDE_MARGIN),
+    )
+    right = range(
+        min(w, lane.right + _BESIDE_MARGIN),
+        min(right_limit, lane.right + _BESIDE_MARGIN + _BESIDE_WIDTH),
+    )
+    columns = [*left, *right]
+    if not columns:
+        return np.full(lanes.bottom - lanes.top, np.nan)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # rows with no finite pixel stay NaN
+        return np.nanmedian(signal[lanes.top : lanes.bottom, columns], axis=1)
+
+
 def trace_lanes(
     measured: Measured, lanes: LaneGeometry, background: Background, params: dict[str, Any]
 ) -> list[LaneTrace]:
     traces = []
-    for lane in lanes.lanes:
+    for i, lane in enumerate(lanes.lanes):
         profile = lane_profile(measured.signal, lane, lanes.top, lanes.bottom)
         traces.append(
             LaneTrace(
                 top=lanes.top,
                 profile=profile,
-                baseline=background.estimate(profile, params),
+                baseline=background.estimate(
+                    profile, params, beside_lane(measured.signal, lanes, i)
+                ),
                 strip=strip(measured.signal, lane, lanes.top, lanes.bottom),
                 saturated=strip(measured.saturated, lane, lanes.top, lanes.bottom).any(axis=1),
             )
