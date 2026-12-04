@@ -103,6 +103,36 @@ CITATIONS = (
         venue="Leiden University Medical Centre report",
         kind="misc",
     ),
+    Citation(  # checked against Crossref on 2026-12-03
+        key="schwarz1978",
+        authors=("Schwarz, G.",),
+        title="Estimating the Dimension of a Model",
+        year=1978,
+        venue="The Annals of Statistics",
+        volume="6(2)",
+        pages="461–464",
+        doi="10.1214/aos/1176344136",
+    ),
+    Citation(  # checked against Crossref on 2026-12-03
+        key="taylor2013",
+        authors=("Taylor, S. C.", "Berkelman, T.", "Yadav, G.", "Hammond, M."),
+        title="A Defined Methodology for Reliable Quantification of Western Blot Data",
+        year=2013,
+        venue="Molecular Biotechnology",
+        volume="55(3)",
+        pages="217–226",
+        doi="10.1007/s12033-013-9672-6",
+    ),
+    Citation(  # checked against Crossref on 2026-12-03
+        key="pillaikastoori2020",
+        authors=("Pillai-Kastoori, L.", "Schutz-Geschwender, A. R.", "Harford, J. A."),
+        title="A systematic approach to quantitative Western blot analysis",
+        year=2020,
+        venue="Analytical Biochemistry",
+        volume="593",
+        pages="113608",
+        doi="10.1016/j.ab.2020.113608",
+    ),
 )
 
 register(*CITATIONS)

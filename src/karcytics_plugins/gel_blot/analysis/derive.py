@@ -190,6 +190,7 @@ class Derivations:
             for p in split_at_valleys(
                 traces[lane].corrected,
                 finder.find(traces[lane].corrected, traces[lane].strip, params),
+                params,
             )
         ]  # fmt: skip
         if len(samples) >= 2:  # noqa: PLR2004 - a row needs two lanes

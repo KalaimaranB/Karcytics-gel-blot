@@ -84,8 +84,25 @@ class BandTable:
         """The table for `bands`; ladder marks are measured but never grouped into unnamed rows."""
         valid = [b for b in bands if 0 <= b.lane < len(traces)]
         rows = band_rows([b for b in valid if b.lane not in ladder_lanes], targets)
+        ordered = sorted(valid, key=lambda b: (b.lane, b.position))
+        areas: dict[int, float] = {}
+        for lane in {b.lane for b in ordered}:
+            in_lane = [i for i, b in enumerate(ordered) if b.lane == lane]
+            trace = traces[lane]
+            windows = [
+                (
+                    ordered[i].position - trace.top,
+                    ordered[i].top - trace.top,
+                    ordered[i].bottom - trace.top,
+                )
+                for i in in_lane
+            ]
+            for i, area in zip(
+                in_lane, integrator.integrate_lane(trace.corrected, windows, params), strict=True
+            ):
+                areas[i] = area
         records = []
-        for band in sorted(valid, key=lambda b: (b.lane, b.position)):
+        for index, band in enumerate(ordered):
             trace = traces[band.lane]
             corrected = trace.corrected
             top, bottom, peak = (
@@ -104,7 +121,7 @@ class BandTable:
                     "position": band.position,
                     "top": band.top,
                     "bottom": band.bottom,
-                    "area": integrator.integrate(corrected, top, bottom, params),
+                    "area": areas[index],
                     "height": height,
                     "width": float(np.sum(window >= height / 2)) if height > 0 else 0.0,
                     "snr": height / noise_level(corrected),

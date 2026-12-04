@@ -92,15 +92,37 @@ def test_each_target_is_one_in_the_control_lane(tmp_path):  # §2.5.5
     assert results.loc[(2, "T"), "fold_change"] == pytest.approx(3.0, rel=0.05)
 
 
-@pytest.mark.xfail(
-    reason="close doublets merge into one band until 5.2 (peak fitting)", strict=True
-)
-def test_a_close_doublet_is_reported_as_two_bands(tmp_path):  # §2.5.6
-    bands = (Band(0, "p44", 44, 0.6, 3.0), Band(0, "p42", 42, 0.18, 3.0))
-    blot = make_blot(BlotSpec(n_lanes=1, bands=bands, height_px=600))
-    session = _open(blot, tmp_path)
+def _doublet(tmp_path, minor=0.18, **spec):
+    bands = (Band(0, "p44", 44, 0.6, 3.0), Band(0, "p42", 42, minor, 3.0))
+    blot = make_blot(BlotSpec(n_lanes=1, bands=bands, height_px=600, **spec))
+    return blot, _open(blot, tmp_path)
+
+
+def test_a_close_doublet_is_reported_as_two_bands(tmp_path):  # §2.5.6, 5.2
+    blot, session = _doublet(tmp_path, noise=0.004, seed=1)
+    assert len(session.band_table().frame) == 2
+    ratio = _area(session, blot, (0, "p42"))["area"] / _area(session, blot, (0, "p44"))["area"]
+    assert ratio == pytest.approx(blot.ratio((0, "p42"), (0, "p44")), rel=0.25)  # window sum: rough
+
+
+def test_fitting_peaks_measures_each_band_of_a_doublet(tmp_path):  # 5.2
+    blot, session = _doublet(tmp_path, noise=0.004, seed=1)
+    session.set_choice("integrate", "peak_fit")
     ratio = _area(session, blot, (0, "p42"))["area"] / _area(session, blot, (0, "p44"))["area"]
     assert ratio == pytest.approx(blot.ratio((0, "p42"), (0, "p44")), rel=0.10)
+
+
+def test_fitting_peaks_keeps_single_bands_right(tmp_path):
+    blot = _dose_series(noise=0.004, seed=2)
+    session = _open(blot, tmp_path)
+    session.set_choice("integrate", "peak_fit")
+    assert _folds(session, blot) == pytest.approx(_true_folds(blot), rel=0.05)
+
+
+def test_doublet_splitting_can_be_turned_off(tmp_path):
+    _, session = _doublet(tmp_path)
+    session.set_choice("bands", "peaks", {"doublets": False})
+    assert len(session.band_table().frame) == 1
 
 
 def test_noise_and_dust_leave_fold_changes_within_five_percent(tmp_path):

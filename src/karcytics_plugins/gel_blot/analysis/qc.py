@@ -13,6 +13,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import IntEnum
 
+import numpy as np
+
 from .model.image import BlotImage, ImageRole
 from .model.membrane import Membrane
 from .model.placement import LOOSE_FIT_PX, PlaceMethod, doubts
@@ -47,6 +49,7 @@ class QCContext:
     bands: BandTable | None
     normalizer_id: str
     totals: LaneTotals | None = None
+    integrator_id: str = "window"
 
 
 Check = Callable[[QCContext], list[Issue]]
@@ -154,6 +157,33 @@ def faint_bands(ctx: QCContext) -> list[Issue]:
             target=str(r.target),
         )
         for r in faint.itertuples(index=False)
+    ]
+
+
+def touching_bands(ctx: QCContext) -> list[Issue]:
+    """Bands whose windows meet: a window sum gives each some of the other's signal. One issue."""
+    if ctx.bands is None or ctx.bands.frame.empty or ctx.integrator_id == "peak_fit":
+        return []
+    rows = (
+        ctx.bands.frame[~ctx.bands.frame["manual"]]
+        if "manual" in ctx.bands.frame
+        else ctx.bands.frame
+    )
+    pairs = 0
+    for _, lane in rows.sort_values("top").groupby("lane"):
+        tops, bottoms = lane["top"].to_numpy(), lane["bottom"].to_numpy()
+        pairs += int(np.sum(bottoms[:-1] >= tops[1:]))
+    if not pairs:
+        return []
+    what = "Two bands touch" if pairs == 1 else f"{pairs} pairs of bands touch"
+    return [
+        Issue(
+            Stage.BANDS,
+            Severity.INFO,
+            f"{what}, so a window sum gives each some of its neighbour's signal. Fitting peaks "
+            "measures each band on its own (best for close pairs such as ERK1/2).",
+            fix="fit_peaks",
+        )
     ]
 
 
@@ -283,6 +313,7 @@ CHECKS: list[Check] = [
     no_bands,
     saturated_bands,
     faint_bands,
+    touching_bands,
     normalization_choices,
     unplaced_images,
     total_protein,

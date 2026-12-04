@@ -205,6 +205,7 @@ class BlotSession:
             "find_bands": self.bands.find,
             "auto_orient": self.images.auto_orient,
             "total_protein": lambda: self.normalise_by("total_protein"),
+            "fit_peaks": lambda: self.set_choice("integrate", "peak_fit"),
         }
         return fixes[fix]() if fix in fixes else False
 
@@ -284,6 +285,7 @@ class BlotSession:
             bands=self.band_table() if has_image else None,
             normalizer_id=self.method("normalize")[0].id,
             totals=self.lane_totals() if has_image else None,
+            integrator_id=self.method("integrate")[0].id,
         )
 
     def issues(self) -> list[Issue]:

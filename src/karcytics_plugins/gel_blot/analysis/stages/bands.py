@@ -11,6 +11,7 @@ from karcytics_sdk.plugin.params import Param
 from numpy.typing import NDArray
 from scipy.ndimage import uniform_filter1d
 
+from .. import peak_fit
 from ..peak_analysis import _band_likeness_score, detect_peaks
 from .registry import Method, Registry
 
@@ -51,7 +52,7 @@ class PeakBands:
     summary = (
         "Finds peaks that stand clear of the noise, have a band's width and run across the lane."
     )
-    citations: tuple[str, ...] = ("scipy2020",)
+    citations: tuple[str, ...] = ("scipy2020", "schwarz1978")
 
     def parameters(self) -> list[Param]:
         return [
@@ -74,6 +75,17 @@ class PeakBands:
                 100,
                 unit="px",
                 help="The closest two bands may be. Bands closer than this count as one.",
+            ),
+            Param(
+                "doublets",
+                "Split close pairs",
+                "bool",
+                True,
+                help=(
+                    "Two proteins a few kDa apart (ERK1/2, a phospho-shifted form) can look like one band "
+                    "with a shoulder. Fits one and two peaks and splits the band only when two fit far "
+                    "better (Schwarz's information criterion)."
+                ),
             ),
             Param(
                 "max_width",
@@ -138,9 +150,16 @@ class PeakBands:
         return found
 
     def describe(self, params: dict[str, Any]) -> MethodStep:
+        doublets = bool(params.get("doublets", True))
+        text = "Bands were detected as peaks of the background-corrected lane profile (scipy.signal.find_peaks)"
+        if doublets:
+            text += (
+                "; a band was split into a close pair when two Gaussian peaks fitted it better than one "
+                f"by more than {peak_fit.MIN_BIC_GAIN:g} in the Bayesian information criterion"
+            )
         return MethodStep(
-            "Bands were detected as peaks of the background-corrected lane profile (scipy.signal.find_peaks)",
-            self.citations,
+            text,
+            self.citations if doublets else ("scipy2020",),
             {
                 "minimum signal-to-noise": params["min_snr"],
                 "minimum separation": f"{params['min_distance']} px",
@@ -169,7 +188,7 @@ def band_rows(
     mean = np.mean([c[:n] for c in corrected], axis=0)
     width = min(s.shape[1] for s in strips)
     strongest = np.max(np.stack([s[:n, :width] for s in strips]), axis=0)
-    return split_at_valleys(mean, finder.find(mean, strongest, params))
+    return split_at_valleys(mean, finder.find(mean, strongest, params), params)
 
 
 # A dip between two peaks that stays above this share of the smaller one is a shoulder of one
@@ -177,12 +196,15 @@ def band_rows(
 _RESOLVED_DIP = 0.7
 
 
-def split_at_valleys(corrected: NDArray[np.float64], peaks: list[Peak]) -> list[Peak]:
+def split_at_valleys(
+    corrected: NDArray[np.float64], peaks: list[Peak], params: dict[str, Any] | None = None
+) -> list[Peak]:
     """`peaks` with no row counted in two bands.
 
     Neighbours whose dip is shallow (a shoulder) become one band over both
     windows, at the higher peak; the rest are cut at the lowest row between
-    them.
+    them. With ``params["doublets"]`` on, a band that two peaks clearly fit
+    better than one is then split in two (``peak_fit.resolve``).
     """
     merged: list[Peak] = []
     for peak in sorted(peaks, key=lambda p: p.position):
@@ -203,6 +225,30 @@ def split_at_valleys(corrected: NDArray[np.float64], peaks: list[Peak]) -> list[
         cut = upper.position + int(np.argmin(between)) if between.size else lower.top
         out[i] = Peak(upper.position, upper.top, max(cut, upper.position + 1))
         out[i + 1] = Peak(lower.position, max(cut, upper.position + 1), lower.bottom)
+    if params is not None and params.get("doublets", False):
+        out = split_doublets(corrected, out)
+    return out
+
+
+def split_doublets(corrected: NDArray[np.float64], peaks: list[Peak]) -> list[Peak]:
+    """`peaks` with every clear close pair (``peak_fit.resolve``) split in two.
+
+    A split band's windows stay inside its neighbours' (none of their rows
+    are taken).
+    """
+    noise = noise_level(corrected)
+    out: list[Peak] = []
+    ordered = sorted(peaks, key=lambda p: p.position)
+    for i, peak in enumerate(ordered):
+        pair = peak_fit.resolve(corrected, peak.top, peak.bottom, noise)
+        if pair is None:
+            out.append(peak)
+            continue
+        floor = max(out[-1].bottom if out else 0, 0)
+        ceiling = ordered[i + 1].top if i + 1 < len(ordered) else len(corrected)
+        (pa, ta, ba), (pb, tb, bb) = pair
+        out.append(Peak(pa, max(ta, floor), ba))
+        out.append(Peak(pb, tb, min(bb, ceiling)))
     return out
 
 
