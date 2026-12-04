@@ -194,3 +194,26 @@ def test_the_lane_edge_background_reads_the_membrane_between_lanes(tmp_path):  #
     session.set_choice("background", "lane_edges")
     area = _area(session, blot, (2, "A"))["area"] * blot.full_scale
     assert area == pytest.approx(blot.true_area[(2, "A")], rel=0.05)
+
+
+@pytest.mark.parametrize("empty", [0, 1, 3])
+def test_an_empty_lane_still_counts_when_the_plan_gives_the_number(
+    tmp_path, empty
+):  # 5.4 follow-up
+    amounts = [0.3, 0.5, 0.7, 0.9]
+    bands = tuple(Band(lane, "A", 50, a, 3.0) for lane, a in enumerate(amounts) if lane != empty)
+    blot = make_blot(BlotSpec(n_lanes=4, bands=bands))
+    session = _open(blot, tmp_path)
+    lanes = session.membrane.lanes.lanes
+    assert len(lanes) == 4
+    centres = [(lane.left + lane.right) / 2 for lane in lanes]
+    assert centres == pytest.approx(blot.lane_centres, abs=6)
+
+
+def test_an_empty_control_lane_flags_the_fold_changes(tmp_path):  # 5.3
+    bands = (Band(1, "T", 50, 0.4, 3.0), Band(2, "T", 50, 0.6, 3.0))
+    blot = make_blot(BlotSpec(n_lanes=3, bands=bands))
+    session = _open(blot, tmp_path)
+    session.set_normalization(Normalization("", 0))  # lane 1 holds no T
+    flags = session.results().frame.set_index("lane")["flags"]
+    assert "no measurable band in the control lane" in flags.loc[1]

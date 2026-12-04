@@ -40,6 +40,7 @@ _ABOVE_NOISE = 4.0  # a comb position is a lane when its hill is this many noise
 _SNAP = 0.3  # a comb position looks this share of a pitch either way for its hill
 _APART = 0.6  # two lanes' centres are at least this share of a pitch apart
 _VALLEY = 0.5  # two hills are one lane when the valley between them stays above this share
+_GAP_PITCHES = 1.5  # with a count, a gap this many pitches wide holds an empty lane
 _NARROW = 0.4  # without a count, a lane narrower than this share of the typical lane is a speck
 EDGE_SHARE = 0.25
 
@@ -226,10 +227,38 @@ def find_lanes(
     if count:
         by_prominence = [int(p) for p in peaks[np.argsort(prominence)[::-1]]]
         centres = _distinct(hills, _to_count(hills, centres, by_prominence, count, pitch))
+        centres = _completed(centres, count, pitch, width)
         return _edges(hills, centres, edge_share)
     lanes = _edges(hills, centres, edge_share)
     typical = float(np.median([r - left for left, r in lanes])) if lanes else 0.0
     return [(left, r) for left, r in lanes if r - left >= _NARROW * typical]
+
+
+def _completed(centres: list[int], count: int, pitch: int, width: int) -> list[int]:
+    """`centres` topped up to `count` at the lane pitch, for lanes with nothing in them.
+
+    An empty lane makes no hill, so the plan's count can't be reached from
+    hills alone. Gaps of 1.5 pitches or more get a lane a pitch from their
+    neighbour first; then lanes are added outwards, on the side with more
+    room, while there is half a pitch to spare.
+    """
+    out = sorted(centres)
+    if not out or pitch <= 0:
+        return out
+    while len(out) < count:
+        gaps = [(b - a, i) for i, (a, b) in enumerate(zip(out, out[1:], strict=False))]
+        widest, at = max(gaps, default=(0, -1))
+        if widest >= _GAP_PITCHES * pitch:
+            out.insert(at + 1, out[at] + pitch)
+            continue
+        left_room, right_room = out[0], width - 1 - out[-1]
+        if max(left_room, right_room) < pitch / 2:
+            break
+        if left_room >= right_room:
+            out.insert(0, max(0, out[0] - pitch))
+        else:
+            out.append(min(width - 1, out[-1] + pitch))
+    return out
 
 
 def _to_count(
