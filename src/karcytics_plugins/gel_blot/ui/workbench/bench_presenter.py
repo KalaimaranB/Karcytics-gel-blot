@@ -22,6 +22,7 @@ from ...analysis.session import BlotSession
 from ...analysis.steps import BY_ID, Step, StepId
 from .bench.bench import Bench
 from .bench.blot_canvas import Tool
+from .corner_marking import CornerMarker
 from .display import display_image, overlay, stretched
 from .line_up import LineUp, Mode
 from .prepare_order import PREPARE_STEPS
@@ -45,6 +46,15 @@ class BenchPresenter(QObject):
         self.levelled: set[str] = set()  # images straightened automatically (a new blot clears it)
         self.show_stain = True  # Normalise shows the total-protein stain the lanes are divided by
         self._step: Step = BY_ID[StepId.IMAGE]
+
+        def corners_changed(marking: bool) -> None:  # marking corners started or ended: redraw
+            self._shown = ()
+            self._show_image()
+            self.hint.emit(
+                "Click the membrane's four corners, in any order." if marking else self._step.hint
+            )
+
+        self.corners = CornerMarker(session, bench, lambda: self.prepared, corners_changed)
         canvas = bench.canvas
         canvas.lane_clicked.connect(self._on_lane_clicked)
         canvas.band_requested.connect(lambda lane, y: session.bands.add(lane, round(y)))
@@ -59,7 +69,12 @@ class BenchPresenter(QObject):
         canvas.hovered.connect(lambda x, y: bench.selection.pointer.point(x, y))
         canvas.pointer_left.connect(bench.selection.pointer.clear)
         bench.selection.pointer.moved.connect(self._on_pointer)
-        canvas.point_clicked.connect(line_up.click_blot)
+
+        def point(x: float, y: float) -> None:  # marking corners takes the click first
+            if not self.corners.click(x, y):
+                line_up.click_blot(x, y)
+
+        canvas.point_clicked.connect(point)
         line_up.changed.connect(self._show_line_up)
         bench.header.plan_edited.connect(lambda plan: session.set_plan(plan))
         bench.header.factor_menu_requested.connect(self._on_factor_menu)
@@ -72,6 +87,7 @@ class BenchPresenter(QObject):
     # ── Step ─────────────────────────────────────────────────────────────
 
     def set_step(self, step: Step) -> None:
+        self.corners.cancel()
         self._step = step
         self._bench.show_step(step)
         tools = {StepId.CROP: Tool.CROP, StepId.PLACE: self._line_up_tool()}
@@ -182,6 +198,9 @@ class BenchPresenter(QObject):
         if not 0 <= index < len(m.images):
             return
         entry = m.images[index]
+        if self.corners.active:
+            self._shown = self.corners.show(index, self._shown)
+            return
         key = (
             index, entry.path, entry.channel, entry.corners, entry.flatten,
             entry.orientation, entry.display, entry.exclusions,

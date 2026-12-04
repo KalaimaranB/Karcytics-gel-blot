@@ -538,3 +538,19 @@ def test_squaring_up_redraws_the_canvas(sample, qtbot):  # 4.2
     corners = ((10.0, 10.0), (w - 30.0, 12.0), (w - 20.0, h - 40.0), (12.0, h - 20.0))
     assert sample.session.images.set_corners(corners)
     qtbot.waitUntil(lambda: canvas.image_rect.size() != before, timeout=3000)
+
+
+def test_marking_four_corners_by_hand_squares_the_photo_up(sample, qtbot):  # 4.2
+    from karcytics_plugins.gel_blot.ui.workbench.corner_marking import order_corners
+
+    presenter, canvas = sample.presenter, sample.bench.canvas
+    h, w = sample.session.measured().signal.shape
+    clicks = [(w - 25.0, 15.0), (20.0, h - 30.0), (15.0, 10.0), (w - 20.0, h - 25.0)]  # any order
+    expected = ((15.0, 10.0), (w - 25.0, 15.0), (w - 20.0, h - 25.0), (20.0, h - 30.0))
+    assert order_corners(clicks) == expected
+    presenter.corners.start(True)
+    assert canvas.tool == Tool.POINT and presenter.corners.active
+    for x, y in clicks:
+        canvas.point_clicked.emit(x, y)
+    assert sample.session.membrane.image.corners == expected
+    assert not presenter.corners.active and canvas.tool == Tool.SELECT

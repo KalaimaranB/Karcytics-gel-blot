@@ -161,7 +161,7 @@ class WorkbenchPanel(PluginBase):
         self.crop_controls = CropControls(s, subject)
         self.place_controls = PlaceControls(s, self.line_up)
         return {
-            StepId.IMAGE: ImageStepControls(s, subject),
+            StepId.IMAGE: ImageStepControls(s, subject, self.presenter.corners.start),
             StepId.STRAIGHTEN: StraightenControls(s, subject, self.presenter.preview_angle),
             StepId.CROP: self.crop_controls,
             StepId.PLACE: self.place_controls,

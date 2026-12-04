@@ -59,8 +59,15 @@ class PreparedControls(StepControls):
 
 
 class ImageStepControls(PreparedControls):
-    def __init__(self, session: BlotSession, subject: Subject, parent: QWidget | None = None):
+    def __init__(
+        self,
+        session: BlotSession,
+        subject: Subject,
+        mark_corners: Callable[[bool], None] | None = None,
+        parent: QWidget | None = None,
+    ):
         super().__init__(session, subject, parent)
+        self._mark_corners = mark_corners
         self.box.addWidget(
             section(
                 "Channel",
@@ -71,33 +78,7 @@ class ImageStepControls(PreparedControls):
         self.channel = BioComboBox()
         self.channel.currentIndexChanged.connect(self._set_channel)
         self.box.addWidget(self.channel)
-        self.box.addWidget(
-            section(
-                "Photo of the membrane",
-                "For a phone photo: square the membrane up to its four corners (a photo taken at "
-                "a slant shows it as a trapezium) and even out the light, so every lane is read "
-                "against the same membrane. Crop, angle and line-up start again afterwards.",
-            )
-        )
-        self.square = button(
-            "Find the corners", "Find the membrane's corners and square it up", self._find_corners
-        )
-        self.unsquare = button(
-            "Undo squaring", "Use the photo as it was taken", lambda: self.image.set_corners(None)
-        )
-        self.box.addWidget(row(self.square, self.unsquare))
-        self.flatten = BioToggleButton("Even out the lighting")
-        self.flatten.setToolTip(
-            "Divides out a smooth lighting surface fitted to the bare membrane (brighter on one "
-            "side, darker in a corner)."
-        )
-        self.flatten.toggled.connect(
-            lambda on: None if self.syncing else self.image.set_flatten(on)
-        )
-        self.box.addWidget(row(self.flatten))
-        self.photo_status = caption()
-        self.photo_status.setWordWrap(True)
-        self.box.addWidget(self.photo_status)
+        self._build_photo_section(mark_corners is not None)
         self.box.addWidget(
             section(
                 "Display",
@@ -129,6 +110,42 @@ class ImageStepControls(PreparedControls):
             )
         )
         self.box.addWidget(self.polarity)
+
+    def _build_photo_section(self, can_mark: bool) -> None:
+        """Square a phone photo up to its membrane's corners and even out its light (4.2)."""
+        self.box.addWidget(
+            section(
+                "Photo of the membrane",
+                "For a phone photo: square the membrane up to its four corners (a photo taken at "
+                "a slant shows it as a trapezium) and even out the light, so every lane is read "
+                "against the same membrane. Crop, angle and line-up start again afterwards.",
+            )
+        )
+        self.square = button(
+            "Find the corners", "Find the membrane's corners and square it up", self._find_corners
+        )
+        self.unsquare = button(
+            "Undo squaring", "Use the photo as it was taken", lambda: self.image.set_corners(None)
+        )
+        self.mark = button(
+            "Mark the corners",
+            "Click the membrane's four corners on the photo as taken",
+            lambda: self._mark_corners(True) if self._mark_corners else None,
+        )
+        self.mark.setVisible(can_mark)
+        self.box.addWidget(row(self.square, self.mark, self.unsquare))
+        self.flatten = BioToggleButton("Even out the lighting")
+        self.flatten.setToolTip(
+            "Divides out a smooth lighting surface fitted to the bare membrane (brighter on one "
+            "side, darker in a corner)."
+        )
+        self.flatten.toggled.connect(
+            lambda on: None if self.syncing else self.image.set_flatten(on)
+        )
+        self.box.addWidget(row(self.flatten))
+        self.photo_status = caption()
+        self.photo_status.setWordWrap(True)
+        self.box.addWidget(self.photo_status)
 
     def _find_corners(self) -> None:
         if not self.image.find_corners():
