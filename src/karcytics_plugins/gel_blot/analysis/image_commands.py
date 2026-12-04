@@ -126,8 +126,8 @@ class ImageCommands:
     def set_corners(self, corners: tuple[tuple[float, float], ...] | None) -> bool:
         """Square the photo up to the membrane's corners (raw pixels, TL TR BR BL), or stop.
 
-        The squared-up image is a new frame, so its crop, exclusions and fine
-        angle start again; a photo is lined up again from scratch.
+        The squared-up image is a new frame, so its crop, exclusions, fine
+        angle and band direction start again; a photo is lined up again from scratch.
         """
         entry = self._entry()
         if entry is None or entry.corners == corners:
@@ -137,7 +137,9 @@ class ImageCommands:
             corners=corners,
             crop=None,
             exclusions=(),
-            orientation=replace(entry.orientation, angle=0.0),
+            # which way the bands run is read again from the membrane alone (a tray or bench
+            # around it may have decided it wrongly)
+            orientation=replace(entry.orientation, angle=0.0, dark_bands=None),
             placement=None if not self.measured else entry.placement,
         )
         return self._edit("Square up the membrane" if corners else "Undo squaring up", fresh)

@@ -26,6 +26,9 @@ Corners = tuple[tuple[float, float], ...]
 _WORK_PX = 400  # corners are looked for on a copy this many pixels on its longer side
 _MIN_SHARE, _MAX_SHARE = 0.08, 0.97  # the membrane covers this share of the photo
 _TEXTURE_REACH = 4.0  # working pixels the roughness filter blurs a sheet's edge inwards
+_CENTRE_WEIGHT = 0.5  # how much a sheet off the middle of the photo counts against it
+_SIZE_WEIGHT = 0.2  # …and how much a bigger sheet counts for it
+_NESTED = 0.9  # a smaller region this much inside a larger one makes the larger one its surround
 _MAX_EDGES = 2  # a sheet may run off two edges of the photo (a corner), a bench runs off more
 _MIN_SOLIDITY = 0.85  # its area over its four corners' quadrilateral (a membrane is a convex sheet)
 
@@ -107,9 +110,9 @@ def find_corners(grey: NDArray[np.float64]) -> Corners | None:
 
     The photo is split in two three ways: brighter or darker (Otsu's
     threshold), and smoother or rougher (a membrane is smooth, a bench has
-    grain). The membrane is the part that holds the middle of the photo,
-    covers a fair share of it, doesn't run off three or more of its edges,
-    and fills the quadrilateral of its own corners best.
+    grain). The membrane is the region that covers a fair share of the
+    photo, doesn't run off three or more of its edges, fills the
+    quadrilateral of its own corners, and sits nearest the middle.
     """
     h, w = grey.shape
     scale = _WORK_PX / max(h, w)
@@ -123,27 +126,38 @@ def find_corners(grey: NDArray[np.float64]) -> Corners | None:
         rough <= threshold_otsu(rough),
     ]
     best: tuple[float, NDArray[np.float64]] | None = None
+    found: list[tuple[float, NDArray[np.bool_], NDArray[np.float64], float]] = []
     sh, sw = small.shape
     for candidate in candidates:
-        mask = candidate
         # holes first: stained lanes are rough too, and may cover the middle
-        mask = ndimage.binary_fill_holes(ndimage.binary_opening(mask, iterations=2))
-        labels, _ = ndimage.label(mask)
-        centre = labels[sh // 2, sw // 2]
-        if centre == 0:
-            continue
-        blob = labels == centre
-        share = float(blob.mean())
-        if not _MIN_SHARE <= share <= _MAX_SHARE or _touches_edges(blob) > _MAX_EDGES:
-            continue
-        quad = _corners_of(blob)
-        solidity = float(blob.sum()) / max(_quad_area(quad), 1.0)
-        if solidity < _MIN_SOLIDITY or solidity > 1.0 / _MIN_SOLIDITY:
-            continue
-        score = 1.0 - abs(1.0 - solidity)
-        if best is None or score > best[0]:
+        mask = ndimage.binary_fill_holes(ndimage.binary_opening(candidate, iterations=2))
+        labels, count = ndimage.label(mask)
+        sizes = np.bincount(labels.ravel(), minlength=count + 1)
+        for label in range(1, count + 1):
+            share = sizes[label] / labels.size
+            if not _MIN_SHARE <= share <= _MAX_SHARE:
+                continue
+            blob = labels == label
+            if _touches_edges(blob) > _MAX_EDGES:
+                continue
+            quad = _corners_of(blob)
+            solidity = float(blob.sum()) / max(_quad_area(quad), 1.0)
+            if solidity < _MIN_SOLIDITY or solidity > 1.0 / _MIN_SOLIDITY:
+                continue
+            ys, xs = np.nonzero(blob)
+            off_centre = float(np.hypot(ys.mean() / sh - 0.5, xs.mean() / sw - 0.5))
+            # a sheet fills its corners' quadrilateral; photos are usually taken around it
+            score = 1.0 - abs(1.0 - solidity) - _CENTRE_WEIGHT * off_centre + _SIZE_WEIGHT * share
             grow = _TEXTURE_REACH if candidate is candidates[-1] else 0.0
-            best = (score, _refined(blob, quad, grow))
+            found.append((score, blob, quad, grow))
+    # A region holding another (the tray around the membrane) is not the sheet: the inner one is.
+    inner = [
+        f for f in found
+        if not any(o[1].sum() < f[1].sum() and (o[1] & f[1]).sum() > _NESTED * o[1].sum() for o in found)
+    ]  # fmt: skip
+    if inner:
+        score, blob, quad, grow = max(inner, key=lambda f: f[0])
+        best = (score, _refined(blob, quad, grow))
     if best is None:
         return None
     quad = (best[1] + 0.5) / scale - 0.5

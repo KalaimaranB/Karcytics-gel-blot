@@ -1,0 +1,82 @@
+{
+  "about": "Public test images: real exports from imagers, each openly licensed. Fetched by scripts/fetch_public_images.py into this folder (gitignored); tests that use them skip when they are absent. Every file is credited here to its authors under its licence.",
+  "images": [
+    {
+      "name": "typhoon_phosphor_dots.gel",
+      "kind": "Amersham Typhoon phosphorimager scan, MD .gel (square-root encoded); a dot blot",
+      "url": "https://zenodo.org/api/records/17516010/files/FIG%20S3_TRIAL%202.gel/content",
+      "sha256": "b463cefc85fc0dd48177e05c99776ec141e6aaf98d7d260b29882cbe99ead8ad",
+      "size": 1533895,
+      "original_name": "FIG S3_TRIAL 2.gel",
+      "source": "Gerson, T., Karney, M., Wing, H. J. Data Associated with Gerson et al., in prep, NAR. Zenodo (2025).",
+      "doi": "10.5281/zenodo.17516010",
+      "licence": "CC-BY-4.0"
+    },
+    {
+      "name": "typhoon_cy5_emsa.gel",
+      "kind": "Amersham Typhoon Cy5 fluorescence scan, MD .gel (square-root encoded); an EMSA gel with ~18 narrow lanes, a bright half and a dark smear",
+      "url": "https://zenodo.org/api/records/15688057/files/Figure%202C%20EMSA%20d1.gel/content",
+      "sha256": "caddc3645386768b539efdd74616a00c3a439022954727afd7196b7525ba4bc7",
+      "size": 9252626,
+      "original_name": "Figure 2C EMSA d1.gel",
+      "source": "Marcand, S. Restriction of Ku translocation protects telomere ends. Zenodo (2025).",
+      "doi": "10.5281/zenodo.15688057",
+      "licence": "CC-BY-4.0"
+    },
+    {
+      "name": "gbox_chemi_lzw.tif",
+      "kind": "Syngene G:box chemiluminescence export: 8-bit RGBA TIFF, LZW-compressed, membrane in a grey tray, dark bands, a ladder",
+      "url": "https://zenodo.org/api/records/23676954/files/2026_1008_aCLN5_femto_1m48s.tif/content",
+      "sha256": "6c7acbad2e450dd57ffd089fff8b5f30ff1cc883112f0700509b93f167d1a027",
+      "size": 1303580,
+      "original_name": "2026_1008_aCLN5_femto_1m48s.tif",
+      "source": "The Jackson Laboratory for Genomic Medicine. Raw Data: Western Blot Images of CLN5 Protein Expression in Genetically Engineered Human iPSC Lines. Zenodo (2026).",
+      "doi": "10.5281/zenodo.23676954",
+      "licence": "CC-BY-4.0"
+    },
+    {
+      "name": "gbox_chemi_loading_lzw.tif",
+      "kind": "Syngene G:box chemiluminescence export (vinculin loading control on the same lines), LZW-compressed",
+      "url": "https://zenodo.org/api/records/23676954/files/2026_1013_CLN5_aVNC_femto_6s.tif/content",
+      "sha256": "094cbf9c37e20e80f246466182c963066316e087e04343e50d2658152a144b7b",
+      "size": 977202,
+      "original_name": "2026_1013_CLN5_aVNC_femto_6s.tif",
+      "source": "The Jackson Laboratory for Genomic Medicine. Raw Data: Western Blot Images of CLN5 Protein Expression in Genetically Engineered Human iPSC Lines. Zenodo (2026).",
+      "doi": "10.5281/zenodo.23676954",
+      "licence": "CC-BY-4.0"
+    },
+    {
+      "name": "odyssey_700.tif",
+      "kind": "LI-COR Odyssey CLx 700 nm channel: float16 TIFF with a 5-level pyramid, a whole-bed scan of several membrane strips",
+      "url": "https://ndownloader.figshare.com/files/40023349",
+      "sha256": "c16f71b368de91f81ae88307ebed51a015d4f4d1018da1000a6b3a25e472b0d0",
+      "size": 3607534,
+      "original_name": "0004825_01_700.TIF",
+      "source": "Schweingruber, C., Mechtersheimer, J., Ruepp, M.-D., Reber, S. Supplementary Fig. 5c & 6b | Western blots of FUS and TARDBP in iPSC lysates. Stockholm University, figshare (2025).",
+      "doi": "10.17045/sthlmuni.22555525.v1",
+      "licence": "CC-BY-4.0"
+    },
+    {
+      "name": "odyssey_800.tif",
+      "kind": "LI-COR Odyssey CLx 800 nm channel of the same scan",
+      "url": "https://ndownloader.figshare.com/files/40023358",
+      "sha256": "5125d47f5226a239e05dffdf9fec68186e4cfdb0f7f28899ab2a3ca1a1296d34",
+      "size": 3607534,
+      "original_name": "0004825_01_800.TIF",
+      "source": "Schweingruber, C., Mechtersheimer, J., Ruepp, M.-D., Reber, S. Supplementary Fig. 5c & 6b | Western blots of FUS and TARDBP in iPSC lysates. Stockholm University, figshare (2025).",
+      "doi": "10.17045/sthlmuni.22555525.v1",
+      "licence": "CC-BY-4.0"
+    },
+    {
+      "name": "odyssey_overlay_rgb.tif",
+      "kind": "A red/green two-colour overlay of an Odyssey blot saved as an 8-bit RGB TIFF",
+      "url": "https://ndownloader.figshare.com/files/40023334",
+      "sha256": "2738b0f6f168d693ab80632de8a633e5442fd2fed7fd087a09fb5caa82e06ffd",
+      "size": 8095746,
+      "original_name": "Stem cell antibody test2.tif",
+      "source": "Schweingruber, C., Mechtersheimer, J., Ruepp, M.-D., Reber, S. Supplementary Fig. 5c & 6b | Western blots of FUS and TARDBP in iPSC lysates. Stockholm University, figshare (2025).",
+      "doi": "10.17045/sthlmuni.22555525.v1",
+      "licence": "CC-BY-4.0"
+    }
+  ]
+}

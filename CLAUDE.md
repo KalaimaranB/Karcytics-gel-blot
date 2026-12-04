@@ -14,7 +14,7 @@ Read `docs/developer/01_ANALYSIS_AND_MATH.md` before touching the analysis engin
 
 ## Overhaul in progress
 
-The module is being rebuilt as the Gel & Blot workbench. Read `docs/developer/plans/OVERHAUL_PLAN.md` first and resume at its first unchecked checkpoint. Real lab images live in `tests/data/private/` (gitignored: the repo is public); never commit them without the user's approval.
+The module is being rebuilt as the Gel & Blot workbench. Read `docs/developer/plans/OVERHAUL_PLAN.md` first and resume at its first unchecked checkpoint. Real lab images live in `tests/data/private/` (gitignored: the repo is public); never commit them without the user's approval. Openly licensed real imager exports are fetched into `tests/data/public/` (also gitignored; only the manifest, which credits each file, is committed).
 
 ## Commands
 
@@ -25,6 +25,7 @@ uv run pytest tests/unit/analysis/test_x.py -q
 uv run ruff check src/ tests/ --fix
 uv run ruff format src/ tests/
 uv run mypy --explicit-package-bases src/
+uv run python scripts/fetch_public_images.py   # real public test images (credited in tests/data/public/manifest.json)
 ```
 
 Pre-commit runs ruff, mypy, pip-audit, license compliance, `tests/unit/` (not `tests/ui`), plugin re-signing, and security-ledger verification. Don't pre-run the full suite before committing.

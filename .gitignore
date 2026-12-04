@@ -48,3 +48,6 @@ dist/
 
 # Real lab images: kept local unless the owner approves publishing them (public repo)
 tests/data/private/
+# Public test images: fetched by scripts/fetch_public_images.py (credited in the manifest)
+tests/data/public/*
+!tests/data/public/manifest.json

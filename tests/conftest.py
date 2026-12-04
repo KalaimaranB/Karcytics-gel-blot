@@ -42,6 +42,26 @@ def real_image() -> Callable[[str], Path]:
     return _get
 
 
+PUBLIC_DATA = Path(_repo_root) / "tests" / "data" / "public"
+
+
+@pytest.fixture
+def public_image() -> Callable[[str], Path]:
+    """Return the path of a public test image (see its manifest), or skip the test.
+
+    Real imager exports, openly licensed, fetched by
+    ``scripts/fetch_public_images.py``; not kept in the repository.
+    """
+
+    def _get(name: str) -> Path:
+        path = PUBLIC_DATA / name
+        if not path.is_file():
+            pytest.skip(f"public image {name} not fetched (scripts/fetch_public_images.py)")
+        return path
+
+    return _get
+
+
 @pytest.fixture
 def blank_image() -> np.ndarray:
     """A flat, featureless grayscale image — useful for shape/plumbing tests."""
