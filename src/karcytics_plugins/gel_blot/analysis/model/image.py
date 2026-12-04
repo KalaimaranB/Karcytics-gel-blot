@@ -20,6 +20,7 @@ from karcytics_sdk.contrib.imaging import read_image
 from numpy.typing import NDArray
 from skimage.transform import rotate
 
+from ..membrane_photo import flatten_lighting, rectify
 from ..tilt import detect_tilt
 from . import signal
 from .geometry import Rect
@@ -187,6 +188,14 @@ class ImageEntry:
     display: DisplayRange = DisplayRange()
     exclusions: tuple[Rect, ...] = ()
     placement: Placement | None = None  # where it sits on the measured image (None: not yet)
+    # A photo's membrane corners in raw pixels (TL, TR, BR, BL): squared up before anything else.
+    corners: tuple[tuple[float, float], ...] | None = None
+    flatten: bool = False  # divide out uneven lighting (a phone photo), before orientation
+
+    @property
+    def prepared(self) -> bool:
+        """Whether the raw pixels are squared up or flattened before orientation."""
+        return self.corners is not None or self.flatten
 
     @property
     def title(self) -> str:
@@ -204,6 +213,8 @@ class ImageEntry:
             "display": [self.display.low, self.display.high],
             "exclusions": [r.to_dict() for r in self.exclusions],
             "placement": self.placement.to_dict() if self.placement else None,
+            "corners": [list(c) for c in self.corners] if self.corners else None,
+            "flatten": self.flatten,
         }
 
     @classmethod
@@ -220,6 +231,10 @@ class ImageEntry:
             display=DisplayRange(float(low), float(high)),
             exclusions=tuple(Rect.from_dict(r) for r in data.get("exclusions", [])),
             placement=Placement.from_dict(data["placement"]) if data.get("placement") else None,
+            corners=tuple((float(x), float(y)) for x, y in data["corners"])
+            if data.get("corners")
+            else None,
+            flatten=bool(data.get("flatten", False)),
         )
 
 
@@ -241,6 +256,15 @@ class BlotImage:
         names = [n for n in names if n != "Alpha"]
         raw = planes[0] if len(planes) == 1 else np.stack(planes, axis=-1)
         return cls(raw=raw, path=Path(path), channel_names=names)
+
+    def prepared(self, entry: ImageEntry) -> BlotImage:
+        """These pixels squared up to `entry`'s membrane corners and flattened, as it asks."""
+        raw = self.raw
+        if entry.corners is not None:
+            raw = rectify(raw, entry.corners)
+        if entry.flatten:
+            raw = flatten_lighting(raw)
+        return BlotImage(raw=raw, path=self.path, channel_names=list(self.channel_names))
 
     @property
     def full_scale(self) -> float:

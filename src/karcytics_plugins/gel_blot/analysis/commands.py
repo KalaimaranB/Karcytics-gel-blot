@@ -12,6 +12,7 @@ from dataclasses import replace
 from typing import Protocol
 
 from .derive import Derivations
+from .membrane_photo import find_corners
 from .model.bands import Band, Target
 from .model.exposure import exposure_seconds
 from .model.geometry import LaneGeometry, Rect
@@ -155,6 +156,43 @@ class ImageCommands:
             return False
         level = replace(entry, orientation=replace(entry.orientation, angle=0.0))
         return self._orient("Auto-straighten", auto_orientation(image, level))
+
+    def set_corners(self, corners: tuple[tuple[float, float], ...] | None) -> bool:
+        """Square the photo up to the membrane's corners (raw pixels, TL TR BR BL), or stop.
+
+        The squared-up image is a new frame, so its crop, exclusions and fine
+        angle start again; a photo is lined up again from scratch.
+        """
+        entry = self._entry()
+        if entry is None or entry.corners == corners:
+            return False
+        fresh = replace(
+            entry,
+            corners=corners,
+            crop=None,
+            exclusions=(),
+            orientation=replace(entry.orientation, angle=0.0),
+            placement=None if not self.measured else entry.placement,
+        )
+        return self._edit("Square up the membrane" if corners else "Undo squaring up", fresh)
+
+    def find_corners(self) -> bool:
+        """Find the membrane's corners in the photo and square it up; False when none stand out."""
+        image = self._editor.derive.raw_image_at(self._editor.membrane, self.index)
+        if image is None:
+            return False
+        grey = image.raw.mean(axis=2) if image.is_colour else image.raw
+        found = find_corners(grey.astype(float))
+        return found is not None and self.set_corners(found)
+
+    def set_flatten(self, on: bool) -> bool:
+        """Divide out the photo's uneven lighting (or stop)."""
+        entry = self._entry()
+        if entry is None or entry.flatten == on:
+            return False
+        return self._edit(
+            "Even out the lighting" if on else "Keep the lighting", replace(entry, flatten=on)
+        )
 
     def set_channel(self, channel: str) -> bool:
         entry = self._entry()

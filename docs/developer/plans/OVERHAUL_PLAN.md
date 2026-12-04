@@ -385,9 +385,11 @@ Every checkpoint ends with:
 
 ### Phase 4: several images per membrane
 - [x] 4.1 Membrane rail: add images, assign roles, read exposure and channel from metadata (editable), thumbnails, saturated %, placement status. **Done:** the list sits at the top of Check image (`bench/membrane_views.py`); `session.other_images` adds, removes, sets the role and exposure. The exposure is read from any text the file carries (`model/exposure.py`); the SDK reader has no exposure field and only this plugin needs it. Per-image channel choice waits for 4.6. The sample blot now comes with a same-framed Ponceau-style stain (`synthetic.total_protein_spec`).
-- [ ] 4.2 **Photo straightening:**
+- [x] 4.2 **Photo straightening:**
   - Detect the membrane's four corners (or let the user drag them) and correct the perspective.
   - Flatten the illumination and set a membrane ROI that excludes the paper or bench. The flattening is CytoMetrics' `illumination()`, moved into SDK `contrib.imaging` first (with its tests) and adopted by CytoMetrics in the same change, so there is one copy.
+
+  **Done (2026-12-03), corner dragging still open:** SDK 3.3.8 `contrib.illumination` (`illumination`, `flatten`; NumPy/scikit-image, NaN-aware; CytoMetrics switched in the same change, `8ab5bd8`). `analysis/membrane_photo.py`: `find_corners` splits the photo by brightness and by texture (a membrane is smooth, a bench has grain), keeps the part holding the middle that doesn't run off three edges and best fills its corners' quadrilateral, then fits a straight line to each side of its convex hull; `rectify` (projective warp onto an upright rectangle, so the membrane is the whole image: the ROI), `flatten_lighting` (one surface for every colour, in the file's dtype). `ImageEntry.corners`/`flatten` are applied before orientation (`Derivations.image_at`; `raw_image_at` is the file as taken), so crop, angle, lanes and line-up work on the squared-up image unchanged; squaring up starts crop, exclusions, angle and a photo's line-up again. Check image has *Find the corners* / *Undo squaring* / *Even out the lighting*. On the user's Ponceau photo the corners sit on the membrane. Not yet: dragging corners by hand when the automatic ones are off, and lanes on a whole-membrane photo (5.4 follow-up, needs a try on the user's photo).
 - [x] 4.3 **Placement:**
   - Landmark pairs (click the same ladder band in both images, ≥2 pairs → similarity, ≥3 → affine), with mirror detection and a residual readout.
   - Phase correlation for images with the same framing.

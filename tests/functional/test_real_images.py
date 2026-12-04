@@ -6,6 +6,7 @@ without LPS (≈111–193 px and ≈225–311 px), probed for phospho-ERK1/2, an
 ladder (≈351–383 px at the darkest).
 """
 
+import numpy as np
 import pytest
 
 from karcytics_plugins.gel_blot.analysis.image_utils import load_and_convert
@@ -113,4 +114,21 @@ def test_the_sample_lanes_share_rows_that_do_not_touch(real_image):
     assert all(above[1] < below[0] for above, below in zip(rows[0], rows[0][1:], strict=False))
     assert [b.position for b in m.lane_bands(0)] == pytest.approx(
         (154, 249, 324, 382, 467, 519, 597), abs=6
+    )
+
+
+def test_the_ponceau_photo_membrane_is_found_and_squared_up(real_image):  # 4.2
+    from karcytics_plugins.gel_blot.analysis import membrane_photo as mp
+    from karcytics_plugins.gel_blot.analysis.model.image import BlotImage
+
+    image = BlotImage.from_file(real_image("ponceau_photo_01.jpg"))
+    corners = mp.find_corners(image.raw.mean(axis=2))
+    assert corners is not None
+    h, w = image.shape
+    quad = np.array(corners)
+    area = mp._quad_area(quad) / (h * w)
+    assert 0.25 < area < 0.6  # a sheet on the bench, not the whole photo
+    sides = np.hypot(*(quad - np.roll(quad, -1, axis=0)).T)
+    assert sides[0] == pytest.approx(sides[2], rel=0.1) and sides[1] == pytest.approx(
+        sides[3], rel=0.1
     )

@@ -73,6 +73,33 @@ class ImageStepControls(PreparedControls):
         self.box.addWidget(self.channel)
         self.box.addWidget(
             section(
+                "Photo of the membrane",
+                "For a phone photo: square the membrane up to its four corners (a photo taken at "
+                "a slant shows it as a trapezium) and even out the light, so every lane is read "
+                "against the same membrane. Crop, angle and line-up start again afterwards.",
+            )
+        )
+        self.square = button(
+            "Find the corners", "Find the membrane's corners and square it up", self._find_corners
+        )
+        self.unsquare = button(
+            "Undo squaring", "Use the photo as it was taken", lambda: self.image.set_corners(None)
+        )
+        self.box.addWidget(row(self.square, self.unsquare))
+        self.flatten = BioToggleButton("Even out the lighting")
+        self.flatten.setToolTip(
+            "Divides out a smooth lighting surface fitted to the bare membrane (brighter on one "
+            "side, darker in a corner)."
+        )
+        self.flatten.toggled.connect(
+            lambda on: None if self.syncing else self.image.set_flatten(on)
+        )
+        self.box.addWidget(row(self.flatten))
+        self.photo_status = caption()
+        self.photo_status.setWordWrap(True)
+        self.box.addWidget(self.photo_status)
+        self.box.addWidget(
+            section(
                 "Display",
                 "Drag the black and white points to see faint bands. Only changes how the image "
                 "looks on screen; never a number.",
@@ -103,6 +130,12 @@ class ImageStepControls(PreparedControls):
         )
         self.box.addWidget(self.polarity)
 
+    def _find_corners(self) -> None:
+        if not self.image.find_corners():
+            self.photo_status.setText(
+                "No membrane stands out from the background here: the photo is used as it is."
+            )
+
     def _set_channel(self) -> None:
         if not self.syncing and self.channel.currentData() is not None:
             self.image.set_channel(str(self.channel.currentData()))
@@ -130,6 +163,13 @@ class ImageStepControls(PreparedControls):
             self.channel.setEnabled(len(names) > 2)
             self.display.set_range(entry.display.low, entry.display.high)
             self.polarity.setCurrentIndex(0 if measured.dark_bands else 1)
+            self.unsquare.setEnabled(entry.corners is not None)
+            self.flatten.setChecked(entry.flatten)
+            if entry.corners is not None:
+                h, w = image.shape
+                self.photo_status.setText(f"Squared up to the membrane's corners: {w} × {h} px.")
+            elif not self.photo_status.text().startswith("No membrane"):
+                self.photo_status.setText("")
         finally:
             self.syncing = False
 

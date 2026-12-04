@@ -49,6 +49,7 @@ class Derivations:
     def __init__(self, loader: ImageLoader) -> None:
         self._loader = loader
         self._images: dict[str, BlotImage] = {}
+        self._prepared: dict[tuple[Any, ...], BlotImage] = {}
         self._measured: dict[tuple[Any, ...], Measured] = {}
         self._traces: dict[tuple[Any, ...], list[LaneTrace]] = {}
         self._placed: dict[tuple[Any, ...], Measured] = {}
@@ -56,6 +57,7 @@ class Derivations:
 
     def clear(self) -> None:
         self._images.clear()
+        self._prepared.clear()
         self._measured.clear()
         self._traces.clear()
         self._placed.clear()
@@ -66,6 +68,20 @@ class Derivations:
         return self.image_at(m, m.active)
 
     def image_at(self, m: Membrane, index: int) -> BlotImage | None:
+        """Image `index` as every stage sees it: squared up and flattened when it asks for it."""
+        raw = self.raw_image_at(m, index)
+        if raw is None:
+            return None
+        entry = m.images[index]
+        if not entry.prepared:
+            return raw
+        key = (entry.path, entry.corners, entry.flatten)
+        if key not in self._prepared:
+            self._prepared[key] = raw.prepared(entry)
+        return self._prepared[key]
+
+    def raw_image_at(self, m: Membrane, index: int) -> BlotImage | None:
+        """Image `index`'s file pixels, untouched (where its corners are marked)."""
         if not 0 <= index < len(m.images):
             return None
         path = m.images[index].path
@@ -97,7 +113,14 @@ class Derivations:
         if image is None:
             return None
         entry = self.entry_as_measured(m, index)
-        key = (entry.path, entry.channel, entry.orientation, entry.exclusions)
+        key = (
+            entry.path,
+            entry.corners,
+            entry.flatten,
+            entry.channel,
+            entry.orientation,
+            entry.exclusions,
+        )
         if key not in self._measured:
             self._measured[key] = without_exclusions(measure(image, entry), entry.exclusions)
         return self._measured[key]
