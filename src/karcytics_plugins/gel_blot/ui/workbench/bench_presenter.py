@@ -182,7 +182,10 @@ class BenchPresenter(QObject):
         if not 0 <= index < len(m.images):
             return
         entry = m.images[index]
-        key = (index, entry.path, entry.channel, entry.orientation, entry.display, entry.exclusions)
+        key = (
+            index, entry.path, entry.channel, entry.corners, entry.flatten,
+            entry.orientation, entry.display, entry.exclusions,
+        )  # fmt: skip
         if key != self._shown:
             measured = session.derive.measured_at(m, index)
             if measured is None:

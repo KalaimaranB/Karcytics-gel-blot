@@ -529,3 +529,12 @@ def test_the_canvas_has_no_scroll_bars_to_loop_on(sample):
     for canvas in (sample.bench.canvas, sample.bench.place.canvas):
         assert canvas.horizontalScrollBarPolicy() == off
         assert canvas.verticalScrollBarPolicy() == off
+
+
+def test_squaring_up_redraws_the_canvas(sample, qtbot):  # 4.2
+    canvas = sample.bench.canvas
+    before = canvas.image_rect.size()
+    h, w = sample.session.measured().signal.shape
+    corners = ((10.0, 10.0), (w - 30.0, 12.0), (w - 20.0, h - 40.0), (12.0, h - 20.0))
+    assert sample.session.images.set_corners(corners)
+    qtbot.waitUntil(lambda: canvas.image_rect.size() != before, timeout=3000)
