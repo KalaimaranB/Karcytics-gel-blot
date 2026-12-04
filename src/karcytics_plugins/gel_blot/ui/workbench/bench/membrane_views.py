@@ -1,10 +1,10 @@
 """The membrane's images: the list on Check image, and the Line up pane.
 
 The list shows every image of the membrane (the measured one first) with
-a thumbnail, what it is in this assay ("Blot", "Ponceau stain photo"),
-saturation and whether it is lined up, and edits them through
-``session.other_images``; Show picks the one Check image, Straighten and
-Crop work on. An image the assay asks for but that isn't there
+a thumbnail, what it is in this assay ("Blot", "Ponceau stain photo") and
+whether it is lined up, and edits them through ``session.other_images``;
+clicking a row picks the one Check image, Straighten and Crop work on
+(as the buttons above the image do). An image the assay asks for but that isn't there
 yet shows as an empty row with its own Add button. The Line up pane shows
 the other image beside the blot for clicking landmarks, and how well the
 placement fits.
@@ -16,7 +16,7 @@ from collections.abc import Callable
 
 from karcytics_sdk.plugin import BioCaptionLabel, BioComboBox, repopulate_combo
 from karcytics_sdk.plugin.theme_fallback import theme_manager
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QGridLayout, QLabel, QVBoxLayout, QWidget
 
 from ....analysis.assays import ImageSlot
@@ -34,6 +34,7 @@ from ..widgets import (
     clear_layout,
     fill_table,
     make_table,
+    small_button,
 )
 from .blot_canvas import BlotCanvas, Tool
 from .panes import Pane
@@ -58,7 +59,7 @@ def placement_words(entry: ImageEntry) -> str:
 class ImageRow(Card):
     """One image: thumbnail, what it is in this assay, its file, and a line about it.
 
-    Show (or the thumbnail) makes it the image Check image, Straighten and Crop work on.
+    Clicking it makes it the image Check image, Straighten and Crop work on.
     """
 
     def __init__(
@@ -98,28 +99,19 @@ class ImageRow(Card):
         self.role.setVisible(not measured and assay.slot_for(entry.role) is None)
         self.role.currentIndexChanged.connect(self._set_role)
         grid.addWidget(self.role, 1, 1)
-        saturated = self._saturated()
-        line = (
-            "measured: the lanes and bands are read from it"
-            if measured
-            else f"used for loading only · {placement_words(entry)}"
-        )
-        self.note = BioCaptionLabel(f"{line} · {saturated:.2f}% saturated")
+        line = "measured" if measured else f"for loading only · {placement_words(entry)}"
+        self.note = BioCaptionLabel(line)
         self.note.setWordWrap(True)
         grid.addWidget(self.note, 2, 1, 1, 2)
         grid.setColumnStretch(1, 1)
         self.layout_.addLayout(grid)
-        if show is not None:
-            look = button(
-                "Shown" if current else "Show",
-                "Check, straighten and crop this image",
-                lambda: show(index),
-            )
-            look.setEnabled(not current)
-            grid.addWidget(look, 0, 3)
+        self._show = show if show is not None and not current else None
+        if self._show is not None:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.setToolTip("Show this image, to check, straighten and crop it")
         if not measured:
-            remove = button("Remove", "Take this image off the membrane", self._remove)
-            grid.addWidget(remove, 1, 3)
+            remove = small_button("Remove", "Take this image off the membrane", self._remove)
+            grid.addWidget(remove, 0, 3)
         if current:
             theme_manager.apply_style(
                 self,
@@ -127,9 +119,11 @@ class ImageRow(Card):
                 "border-radius: 12px; }",
             )
 
-    def _saturated(self) -> float:
-        measured = self.session.derive.measured_at(self.session.membrane, self.index)
-        return 100 * float(measured.saturated.mean()) if measured is not None else 0.0
+    def mousePressEvent(self, event) -> None:
+        if self._show is not None and event.button() == Qt.MouseButton.LeftButton:
+            self._show(self.index)
+            return
+        super().mousePressEvent(event)
 
     def _set_role(self) -> None:
         self.session.other_images.set_role(self.index, ImageRole(self.role.currentData()))
@@ -205,12 +199,6 @@ class ImageList(QWidget):
         missing = [s for s in assay.slots[1:] if s.role not in roles]
         for slot in missing:
             self.rows.addWidget(MissingRow(slot, self._add))
-        stain = assay.stain
-        self.header.set_note(
-            f"The blot is measured; the {stain.in_text} only says how much protein each lane holds."
-            if stain is not None
-            else "The blot is measured. Add a stain or a ladder photo if you have one.",
-        )
 
 
 class PlacePane(Pane):

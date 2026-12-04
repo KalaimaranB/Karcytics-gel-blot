@@ -23,7 +23,7 @@ from ....analysis.image_commands import ImageCommands
 from ....analysis.model.image import DisplayRange, ImageEntry
 from ....analysis.session import BlotSession
 from ..bench.blot_canvas import Tool
-from ..widgets import button, caption, row
+from ..widgets import button, caption, grid, row, small_button
 from .controls import SETTLE_MS, StepControls, section
 from .range_slider import RangeSlider
 
@@ -91,10 +91,8 @@ class ImageStepControls(PreparedControls):
         self.display.range_changed.connect(
             lambda _lo, _hi: None if self.syncing else self._apply_display.trigger(SETTLE_MS)
         )
-        self.box.addWidget(self.display)
-        self.box.addWidget(
-            row(button("Reset display", "Show the full range again", self._reset_display))
-        )
+        reset = small_button("Reset", "Show the full range again", self._reset_display)
+        self.box.addWidget(row(self.display, reset, stretch=False))
         self.box.addWidget(
             section(
                 "Bands are",
@@ -133,8 +131,7 @@ class ImageStepControls(PreparedControls):
             lambda: self._mark_corners(True) if self._mark_corners else None,
         )
         self.mark.setVisible(can_mark)
-        self.box.addWidget(row(self.square, self.mark, self.unsquare))
-        self.flatten = BioToggleButton("Even out the lighting")
+        self.flatten = BioToggleButton("Even out the light")
         self.flatten.setToolTip(
             "Divides out a smooth lighting surface fitted to the bare membrane (brighter on one "
             "side, darker in a corner)."
@@ -142,7 +139,7 @@ class ImageStepControls(PreparedControls):
         self.flatten.toggled.connect(
             lambda on: None if self.syncing else self.image.set_flatten(on)
         )
-        self.box.addWidget(row(self.flatten))
+        self.box.addWidget(grid(self.square, self.mark, self.unsquare, self.flatten))
         self.photo_status = caption()
         self.photo_status.setWordWrap(True)
         self.box.addWidget(self.photo_status)
@@ -209,7 +206,8 @@ class StraightenControls(PreparedControls):
                 "Turn",
                 "Turned automatically when this step opened. Check the bands sit on the dashed "
                 "guides; if not, drag, or type an angle (the arrow keys nudge it by a quarter "
-                "of a degree). Auto finds the tilt from the bands again.",
+                "of a degree). Auto finds the tilt from the bands again. A quarter turn or a "
+                "mirror: the Turn buttons above the image.",
             )
         )
         self.slider = QSlider(Qt.Orientation.Horizontal)
@@ -227,27 +225,6 @@ class StraightenControls(PreparedControls):
         self.box.addWidget(
             button(
                 "Auto-straighten", "Find the tilt from the bands", lambda: self.image.auto_orient()
-            )
-        )
-        self.box.addWidget(
-            section(
-                "Quarter turns and mirror",
-                "A photo taken on the bench is often a quarter turn off: turn it until its lanes "
-                "run up and down with the ladder on the same side as on the blot.",
-            )
-        )
-        self.box.addWidget(
-            row(
-                button(
-                    "⟲ 90°", "Turn a quarter anticlockwise", lambda: self.image.turn(1, level=True)
-                ),
-                button("⟳ 90°", "Turn a quarter clockwise", lambda: self.image.turn(3, level=True)),
-            )
-        )
-        self.box.addWidget(
-            row(
-                button("Flip ↔", "Mirror left to right", lambda: self.image.flip(True)),
-                button("Flip ↕", "Mirror top to bottom", lambda: self.image.flip(False)),
             )
         )
 

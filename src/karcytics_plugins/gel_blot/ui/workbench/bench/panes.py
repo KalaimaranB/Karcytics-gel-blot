@@ -28,6 +28,7 @@ from .selection import Selection
 from .side_views import LaneTraceView
 
 HISTOGRAM_BINS = 64
+HISTOGRAM_HEIGHT = 190
 LOUPE_HALF_ROWS = 14  # rows above and below the band row the loupe shows
 LOUPE_STRETCH = 3  # the loupe's vertical magnification
 
@@ -127,17 +128,18 @@ class ImagePane(Pane):
         self.histogram_header = PaneHeader("Exposure", "")
         self.body.addWidget(self.histogram_header)
         self.histogram = HistogramView(HISTOGRAM_BINS)
-        self.body.addWidget(self.histogram, 1)
-        self.body.addWidget(
-            BioCaptionLabel(
-                "How many pixels have each signal. Most should sit low (the membrane), with a "
-                "tail to the right (the bands). A red bar at the far right means bands are "
-                "burnt out: their true signal is higher than the file can hold, so they can't be "
-                "measured. Use a shorter exposure if you can."
-            )
+        self.histogram.setFixedHeight(HISTOGRAM_HEIGHT)
+        self.histogram.setToolTip(
+            "How many pixels have each signal. Most should sit low (the membrane), with a tail "
+            "to the right (the bands). A red bar at the far right means bands are burnt out: "
+            "their true signal is higher than the file can hold, so they can't be measured. "
+            "Use a shorter exposure if you can."
         )
-        self.facts = Facts()
+        self.body.addWidget(self.histogram)
+        self.facts = BioCaptionLabel("")
+        self.facts.setWordWrap(True)
         self.body.addWidget(self.facts)
+        self.body.addStretch()
 
     def refresh(self) -> None:
         m, index = self.session.membrane, self.prepared()
@@ -158,22 +160,14 @@ class ImagePane(Pane):
         counts, _ = np.histogram(values, bins=HISTOGRAM_BINS, range=(0.0, 1.0))
         saturated = int((measured.saturated & inside).sum())
         self.histogram.set_counts(counts.astype(float), saturated)
-        where = "inside the frame" if crop is not None else "the whole image (crop to narrow it)"
-        self.histogram_header.set_note(f"{where} · log scale")
+        where = "inside the frame" if crop is not None else "whole image"
+        share = 100 * saturated / max(int(inside.sum()), 1)
+        burnt = f"{saturated} px burnt out ({share:.2f}%)" if saturated else "nothing burnt out"
+        self.histogram_header.set_note(f"{where} · {burnt} · log scale")
         h, w = image.shape
         kind = "colour" if image.is_colour else "greyscale"
-        channels = ", ".join(image.channel_names) if image.channel_names else "one"
-        share = 100 * saturated / max(int(inside.sum()), 1)
-        self.facts.set_facts(
-            [
-                ("File", entry.title),
-                ("Format", f"{image.bit_depth}-bit {kind}"),
-                ("Size", f"{w} × {h} px"),
-                ("Channels", channels),
-                ("Burnt out", f"{saturated} pixels ({share:.2f}%)"),
-                ("Bands", "dark on light" if measured.dark_bands else "light on dark"),
-            ]
-        )
+        channels = f" · {', '.join(image.channel_names)}" if image.channel_names else ""
+        self.facts.setText(f"{entry.title} · {image.bit_depth}-bit {kind} · {w} × {h} px{channels}")
 
     def show_pointer(self) -> None:
         m, index = self.session.membrane, self.prepared()

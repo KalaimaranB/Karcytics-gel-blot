@@ -195,7 +195,7 @@ def _straighten(s: BlotSession) -> list[Item]:
         if angle
         else Item(Mark.INFO, "Not turned. Use Auto if the bands slope.", "auto_orient", "Auto")
     )
-    return [turned, Item(Mark.INFO, "Wells should be at the top: turn 90° or flip if not")]
+    return [turned, Item(Mark.INFO, "Wells should be at the top: if not, Turn (above the image)")]
 
 
 def _crop(s: BlotSession) -> list[Item]:
@@ -470,8 +470,8 @@ def _photo_straighten(s: BlotSession, i: int) -> list[Item]:
     return [
         Item(
             Mark.INFO,
-            "Turn it 90° until its lanes run up and down, with the ladder on the same side as on "
-            "the blot",
+            "Lanes up and down, the ladder on the same side as on the blot: if not, Turn (above "
+            "the image)",
         ),
         turned,
     ]

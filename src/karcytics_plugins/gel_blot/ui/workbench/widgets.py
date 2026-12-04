@@ -145,6 +145,19 @@ def row(*widgets: QWidget, stretch: bool = True) -> QWidget:
     return holder
 
 
+def grid(*widgets: QWidget, columns: int = 2) -> QWidget:
+    """`widgets` in rows of `columns`, sharing the width (so a narrow panel never clips them)."""
+    holder = QWidget()
+    layout = QGridLayout(holder)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(6)
+    for i, widget in enumerate(widgets):
+        layout.addWidget(widget, i // columns, i % columns)
+    for c in range(columns):
+        layout.setColumnStretch(c, 1)
+    return holder
+
+
 class Card(QFrame):
     """A rounded panel; `layout` holds its content."""
 

@@ -58,11 +58,9 @@ PHOTO_TITLES = {
     StepId.CROP: "Crop the {}",
 }
 PHOTO_WORDS = {
-    StepId.IMAGE: "Check the {}: pick the colour the stain shows best in, and set the display "
-    "so its lanes are easy to see. Only the blot is measured; this says how much protein each "
-    "lane holds.",
-    StepId.STRAIGHTEN: "Turn the {} as the blot was turned: a quarter turn until its lanes run "
-    "up and down with the ladder on the same side as on the blot, then level its bands.",
+    StepId.IMAGE: "Pick the channel the stain shows best in and set the display so its lanes "
+    "are easy to see. Sideways? Turn it with the buttons above the image.",
+    StepId.STRAIGHTEN: "Level the {}'s bands on the dashed guides.",
     StepId.CROP: "Frame the same part of the membrane as the blot's frame (shown beside it), "
     "edge to edge. The two frames line it up on the blot.",
 }
@@ -231,7 +229,7 @@ class GuidePanel(QWidget):
         self.title.setText(PHOTO_TITLES[step.id].format(subject) if photo else step.title)
         sentence = assay.sentence(step.id, step.sentence) if assay else step.sentence
         self.sentence.setText(PHOTO_WORDS[step.id].format(subject) if photo else sentence)
-        tip = assay.tips.get(step.id, "") if assay else ""
+        tip = assay.tips.get(step.id, "") if assay and not photo else ""  # tips are the blot's
         self.tip.setText(f"<b>{assay.icon} {assay.name}</b><br>{tip}" if assay and tip else "")
         self.tip.setVisible(bool(tip))
         for step_id, page in self.pages.items():

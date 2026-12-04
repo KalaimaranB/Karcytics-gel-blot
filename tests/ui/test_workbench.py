@@ -7,6 +7,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 from karcytics_sdk.plugin.io import PluginConfig
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QPushButton
 
 from karcytics_plugins.gel_blot import get_panel_class
 from karcytics_plugins.gel_blot.analysis import assays
@@ -554,3 +556,35 @@ def test_marking_four_corners_by_hand_squares_the_photo_up(sample, qtbot):  # 4.
         canvas.point_clicked.emit(x, y)
     assert sample.session.membrane.image.corners == expected
     assert not presenter.corners.active and canvas.tool == Tool.SELECT
+
+
+def test_every_step_fits_the_guide_panel(sample):
+    """Nothing in a step's controls is wider than the guide, which never scrolls sideways."""
+    room = sample.guide.maximumWidth() - 32  # the guide's side margins
+    wide = {
+        sid.name: page.minimumSizeHint().width()
+        for sid, page in sample.guide.pages.items()
+        if page.minimumSizeHint().width() > room
+    }
+    assert not wide
+
+
+def test_the_turn_buttons_above_the_image_turn_the_shown_photo(sample):
+    sample.bench.image_list.show_requested.emit(1)
+    bar = sample.bench.subject
+    turn = next(
+        b for b in bar.findChildren(QPushButton) if b.toolTip() == "Turn a quarter clockwise"
+    )
+    assert turn.isVisibleTo(sample)
+    turn.click()
+    m = sample.session.membrane
+    assert m.images[1].orientation.quarter_turns == 3 and m.image.orientation.quarter_turns == 0
+
+
+def test_clicking_an_image_in_the_list_prepares_it(sample, qtbot):
+    from karcytics_plugins.gel_blot.ui.workbench.bench.membrane_views import ImageRow
+
+    rows = sample.bench.image_list.findChildren(ImageRow)
+    photo = next(r for r in rows if r.index == 1)
+    qtbot.mouseClick(photo, Qt.MouseButton.LeftButton)
+    assert sample.presenter.prepared == 1
