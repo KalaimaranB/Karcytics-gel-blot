@@ -464,7 +464,7 @@ wheels = [
 
 [[package]]
 name = "karcytics-sdk"
-version = "3.3.8"
+version = "3.3.9"
 source = { editable = "../Karcytics-SDK" }
 dependencies = [
     { name = "cryptography" },

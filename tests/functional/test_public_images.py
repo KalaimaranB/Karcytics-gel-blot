@@ -104,3 +104,28 @@ def test_the_700_channel_lines_up_on_the_800_as_the_same_framing(public_image):
 def test_an_rgb_overlay_opens_as_one_picture(public_image):
     session = _open(public_image("odyssey_overlay_rgb.tif"))
     assert len(session.membrane.images) == 1
+
+
+# ── A raw 16-bit strip with touching lanes, and its white-light marker image ──
+
+
+def test_a_strip_of_touching_lanes_is_found_with_the_plan_count(public_image):
+    from karcytics_plugins.gel_blot.analysis.model.plan import LoadingPlan
+
+    session = BlotSession()
+    plan = LoadingPlan.from_rows([["Name"]] + [[str(i)] for i in range(12)])
+    session.open_image(public_image("chemi_strip_16bit.tif"), plan=plan)
+    assert session.blot_image().bit_depth == 16 and not session.measured().dark_bands
+    session.images.crop(Rect(180, 380, 880, 140))
+    centres = [(lane.left + lane.right) / 2 for lane in session.membrane.lanes.lanes]
+    assert len(centres) == 12
+    assert np.median(np.diff(centres)) == pytest.approx(75, abs=6)  # the strip's lane pitch, by eye
+
+
+def test_the_marker_image_lines_up_as_the_same_framing(public_image):
+    session = _open(public_image("chemi_strip_16bit.tif"))
+    assert session.other_images.add(
+        str(public_image("chemi_strip_marker.tif")), role=ImageRole.MARKER
+    )
+    placement = session.membrane.images[1].placement
+    assert placement is not None and placement.method == PlaceMethod.FRAMING

@@ -513,7 +513,7 @@ Every checkpoint ends with:
 
 ## 9b. Public test images (2026-12-03)
 
-Real imager exports with open licences, listed and credited in `tests/data/public/manifest.json` and fetched by `scripts/fetch_public_images.py` (not kept in the repo): two Amersham Typhoon `.gel` scans, two Syngene G:box LZW TIFFs, LI-COR Odyssey CLx 700/800 float TIFFs and an RGB overlay. Trying them found: LZW TIFFs didn't open (SDK reader fixed, Pillow fallback), float exports read as saturated, 8-bit RGB TIFFs split into three channels, a membrane off the middle of its photo was missed, band direction was decided with the tray in the picture, and many narrow lanes beside a bright blob came back as three. All fixed; `test_public_images.py` keeps them fixed. Still missing: a phospho-ERK doublet, a colour photo of a prestained ladder with a known ladder, a gel with curved lanes.
+Real imager exports with open licences, listed and credited in `tests/data/public/manifest.json` and fetched by `scripts/fetch_public_images.py` (not kept in the repo): two Amersham Typhoon `.gel` scans, two Syngene G:box LZW TIFFs, LI-COR Odyssey CLx 700/800 float TIFFs, an RGB overlay, and a raw 16-bit strip of touching lanes with its white-light marker image. Trying them found: LZW TIFFs didn't open (SDK reader fixed, Pillow fallback), float exports read as saturated, 8-bit RGB TIFFs split into three channels, a membrane off the middle of its photo was missed, band direction was decided with the tray in the picture, and many narrow lanes beside a bright blob came back as three. All fixed; `test_public_images.py` keeps them fixed. Still missing: a phospho-ERK doublet, a colour photo of a prestained ladder with a known ladder, a gel with curved lanes.
 
 ## 10. Open questions for the user
 

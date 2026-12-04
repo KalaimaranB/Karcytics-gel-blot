@@ -77,6 +77,28 @@
       "source": "Schweingruber, C., Mechtersheimer, J., Ruepp, M.-D., Reber, S. Supplementary Fig. 5c & 6b | Western blots of FUS and TARDBP in iPSC lysates. Stockholm University, figshare (2025).",
       "doi": "10.17045/sthlmuni.22555525.v1",
       "licence": "CC-BY-4.0"
+    },
+    {
+      "name": "chemi_strip_16bit.tif",
+      "kind": "Raw 16-bit chemiluminescence image of a membrane strip: one band row (GAPDH) across ~13 narrow lanes that touch",
+      "url": "https://zenodo.org/api/records/10050244/files/Figure%201D_GAPDH_IM001292.Tif/content",
+      "sha256": "67290daae322095aab41c44c4abf71c8c51bb3cf86b40a49805ec2b7bca45227",
+      "size": 2971190,
+      "original_name": "Figure 1D_GAPDH_IM001292.Tif",
+      "source": "Warkocki, Z. Original uncropped western blot files. Zenodo (2023).",
+      "doi": "10.5281/zenodo.10050244",
+      "licence": "CC-BY-4.0"
+    },
+    {
+      "name": "chemi_strip_marker.tif",
+      "kind": "The same strip's white-light marker image (same framing): the strip in its holder, 16-bit grey",
+      "url": "https://zenodo.org/api/records/10050244/files/Figure%201D_GAPDH_ladder_IM001288.Tif/content",
+      "sha256": "319954df3509e8af74ae324fe8e039ce5c808f712077a1ac38cf0f40e43f1f2e",
+      "size": 2971454,
+      "original_name": "Figure 1D_GAPDH_ladder_IM001288.Tif",
+      "source": "Warkocki, Z. Original uncropped western blot files. Zenodo (2023).",
+      "doi": "10.5281/zenodo.10050244",
+      "licence": "CC-BY-4.0"
     }
   ]
 }
