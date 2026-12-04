@@ -420,7 +420,8 @@ Every checkpoint ends with:
   - Not yet: lanes on a phone photo of a whole membrane (needs 4.2's perspective correction first). The legacy engine's lane-width and real-image xfails stay until the legacy code goes at 3.10; `test_lane_finding.py` holds the new engine's passing versions.
 - [ ] 5.5 Curved lanes: per-lane centreline from band positions, with band boxes that follow it.
 - [x] 5.6 Excluded regions are filled from the surrounding background before integration. **Done with 4.3b:** `model.image.without_exclusions` fills each row across the rectangle from its two sides.
-- [ ] 5.7 Citations registered and checked; the methods text and BibTeX are written with every export.
+- [x] 5.7 Citations registered and checked; the methods text and BibTeX are written with every export.
+  **Done (2026-12-03):** Schwarz 1978 (close-pair splitting), Taylor et al. 2013 (loading control, total protein) and Pillai-Kastoori et al. 2020 (total protein) added, each checked against Crossref. Any file export now writes `_methods.txt` and `_references.bib` with it. `tests/unit/test_citations.py`: every key a method cites is registered, the methods step cites only its method's papers, and every paper has a DOI or is marked a report.
 
 ### Phase 6: calibration and dynamic range
 - [ ] 6.1 Molecular weight:

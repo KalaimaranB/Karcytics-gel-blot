@@ -4,6 +4,7 @@ import math
 
 import pandas as pd
 import pytest
+from karcytics_sdk.plugin.citations import resolve
 
 from karcytics_plugins.gel_blot.analysis import export
 from karcytics_plugins.gel_blot.analysis.groups import group_labels, group_summary, summarise
@@ -102,3 +103,16 @@ def test_writing_the_file_exports(named, tmp_path):
     assert set(pd.read_excel(tmp_path / "out" / "blot_results.xlsx", sheet_name=None)) == {
         "Results", "Groups", "Bands", "Lanes", "Methods", "QC",
     }  # fmt: skip
+
+
+def test_any_file_export_brings_the_methods_and_references(named, tmp_path):  # 5.7
+    named.apply_fix("total_protein")
+    files = export.write(named, {export.ExportKind.TIDY}, tmp_path / "csv", "blot")
+    assert sorted(p.name for p in files) == [
+        "blot_methods.txt", "blot_references.bib", "blot_results.csv",
+    ]  # fmt: skip
+    bib = (tmp_path / "csv" / "blot_references.bib").read_text(encoding="utf-8")
+    papers = resolve(export.citation_keys(named))
+    assert any(c.key == "pillaikastoori2020" for c in papers)
+    for paper in papers:
+        assert (paper.doi or paper.title) in bib

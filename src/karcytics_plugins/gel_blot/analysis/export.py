@@ -70,7 +70,7 @@ OPTIONS: tuple[ExportOption, ...] = (
     ExportOption(ExportKind.PROFILES, "Lane profiles",
                  "Every lane's signal and background, row by row, for your own re-analysis.", ("CSV",)),
     ExportOption(ExportKind.METHODS, "Methods and citations",
-                 "A methods paragraph with every setting, plus the papers behind them.",
+                 "A methods paragraph with every setting, plus the papers behind them. Comes with every export.",
                  ("TXT", "BibTeX")),
     ExportOption(ExportKind.REPORT, "Full report",
                  "Everything above, the image checksum, every parameter and any open issues.",
@@ -317,12 +317,17 @@ def write(
 ) -> list[Path]:
     """Write the file exports in `kinds` to `folder` as ``<stem>_….``; returns the files written.
 
-    The workflow is saved by the panel (it goes to the project, not a folder).
+    Any file export brings the methods paragraph and its references with it,
+    so a number never leaves without the methods and papers behind it. The
+    workflow is saved by the panel (it goes to the project, not a folder).
     """
     out = Path(folder)
     out.mkdir(parents=True, exist_ok=True)
+    chosen = {k for k in kinds if k in _WRITERS}
+    if chosen:
+        chosen.add(ExportKind.METHODS)
     written: list[Path] = []
     for kind in (o.kind for o in OPTIONS):  # in the order the cards show
-        if kind in kinds and kind in _WRITERS:
+        if kind in chosen:
             written += _WRITERS[kind](session, out, stem)
     return written

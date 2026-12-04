@@ -41,7 +41,7 @@ class LoadingTarget:
     summary = (
         "Divides each lane's target by its loading control (β-actin, GAPDH, …) in the same lane."
     )
-    citations: tuple[str, ...] = ()
+    citations: tuple[str, ...] = ("taylor2013",)
     needs_target = True
 
     def parameters(self) -> list[Param]:
@@ -54,7 +54,9 @@ class LoadingTarget:
         return {int(lane): float(area) for lane, area in rows.groupby("lane")["area"].sum().items()}
 
     def describe(self, params: dict[str, Any]) -> MethodStep:
-        return MethodStep("Each target was normalised to the loading control in the same lane")
+        return MethodStep(
+            "Each target was normalised to the loading control in the same lane", self.citations
+        )
 
 
 class TotalProtein:
@@ -65,7 +67,7 @@ class TotalProtein:
         "stain image (Ponceau S, Coomassie, stain-free) lined up with the blot. The factor is "
         "relative to the average sample lane, so values stay in band units."
     )
-    citations: tuple[str, ...] = ()
+    citations: tuple[str, ...] = ("pillaikastoori2020", "taylor2013")
     needs_target = False
 
     def parameters(self) -> list[Param]:
@@ -83,7 +85,8 @@ class TotalProtein:
     def describe(self, params: dict[str, Any]) -> MethodStep:
         return MethodStep(
             "Each target was normalised to the total protein in its lane, summed over the whole "
-            "lane of the total-protein stain above the membrane background between lanes"
+            "lane of the total-protein stain above the membrane background between lanes",
+            self.citations,
         )
 
 
