@@ -1,50 +1,56 @@
-# 📖 Western Blot: User Guide & Instructions
+# Gel & Blot: User Guide
 
-This guide provides step-by-step instructions for performing high-precision densitometry using the Karcytics Western Blot module.
+Gel & Blot walks you through a blot in fourteen steps, grouped into four stages: **Prepare, Lanes, Bands, Results**. The step bar at the top shows where you are. The guide panel on the right shows what to check at each step, ticks off what is already right, and offers a fix where one exists. Press **Continue** (or Ctrl + Enter) to go on. Every step can be revisited, and every change can be undone.
 
-## Step 1: Image Setup
-- **Load Image**: Open your Blot (or Ponceau) stain.
-- **Invert**: If the background is light, use "Invert" so your bands appear as bright signals.
-- **Rotate**: Use the slider until your lanes are perfectly vertical.
-- **Crop**: Drag the handles to focus on the active part of the gel. 
+## Getting started
 
-## Step 2: Lane Detection
-- **Auto-Detect**: Karcytics analyzes the vertical projection to find your lanes.
-- **Manual Adjustment**: Drag existing boundaries to center them on the bands.
-- **Right-Click Context Menu**:
-    - **Right-click inside a lane** → A menu appears with:
-        - **✂️ Split Lane Here**: Inserts a new boundary at the click position, splitting the lane into two.
-        - **🚫 Insert Gap**: Creates a 3-way split — the center ~20px is auto-marked as "Exclude" (for empty wells). The gap boundaries are draggable, so you can resize it to match the actual empty region.
-    - **Right-click near a boundary** → A menu appears with:
-        - **🔗 Merge Lanes**: Removes the boundary, combining the two adjacent lanes into one.
-    - Gap/Excluded lanes are visually hatched so they're immediately distinguishable from sample lanes.
+1. Pick what you're measuring, for example a Western blot with a Ponceau stain.
+2. Bring its images: one slot per image. You can also open the bundled sample blot or a recent one.
 
-## Step 3: Band Detection
-- **SNR Threshold**: Adjust the "Min SNR" slider. A value of **3.0** is standard for distinct peaks.
-- **Manual Band Clicking**:
-    - **Left-Click**: Adds a new band (snaps to the nearest peak).
-    - **Shift + Click-Drag**: Manually defines the integration area. Perfect for smears.
-    - **Right-Click on Band (▲)**: Instantly deletes the band.
+## Prepare
 
-## Step 4: Normalization (Optional)
-- **Ponceau S**: If you have a Ponceau stain, load it first. 
-- **Total Lane**: Recommended. Sums all Ponceau signal for the most robust loading factor.
-- **Reference Band**: Match a single housekeeping protein (e.g., Actin).
+- **Check image**: make sure this is the raw export, with no bands burnt out. The histogram shows saturation. A photo of a membrane can be squared up to its corners and its lighting evened out.
+- **Straighten**: turn the image until the bands run along the dashed guides, with the wells at the top.
+- **Crop**: drag a frame around the membrane. Only what is inside is searched for lanes. Shift + drag over dust to exclude it.
+- **Line up**: a stain or ladder photo is used only once it sits exactly on the blot. In the two-colour overlay, dark means both images agree; green or magenta means they don't.
 
-## Step 5: Results & Export
-- **Fold Change**: Select your "Control Lane" (e.g., Lane 1). All other samples will be scaled relative to it ($Control = 1.0$).
-- **Export**: Click the "Export" buttons to save your tables as CSV/Excel or the chart as a high-resolution PNG for publication.
+A Ponceau photo is prepared with the same steps as the blot, one image after the other.
+
+## Lanes
+
+- **Find lanes**: each lane should sit inside one blue frame. Drag an edge to fix it. Right-click to split or merge lanes, or to add a gap for an empty well.
+- **Name samples**: say what is in each lane: its name, its kind, each treatment and which replicate it is. You can paste a plan from Excel.
+
+## Bands
+
+- **Background**: the dashed line in the lane profile is what is subtracted. It should hug the baseline between bands and never cut through one.
+- **Find bands**: every band should have a box. Double-click to add one, right-click to delete it, and Shift + drag to set the exact rows.
+- **Name proteins**: bands at the same height across lanes form a row. Name each row beside the blot.
+- **Sizes**: the ladder lane gives every band a size in kDa. This step is optional for now.
+
+## Results
+
+- **Normalise**: divide each protein by a loading control or by the total protein in the same lane, then compare each lane with a control lane.
+- **Compare**: each group's mean, spread and fold change. Ctrl + C copies a table.
+- **Figure**: a preview of the planned journal figure.
+- **Export**: CSV, Excel and PNG, or a preset. Every file carries the methods, the settings used and their references.
+
+Each method can be fine-tuned under *Fine-tune* in the guide panel, which also shows its help and citation. *Save as my defaults* keeps your settings for the next blot.
 
 ---
 
-## 🖱️ Quick Reference: Mouse & Keyboard
+## Quick reference: mouse & keyboard
+
+Press **?** in Gel & Blot to show this card.
 
 | Action | Result |
 | :--- | :--- |
-| **Middle-Click + Drag** | Pan around the image. |
-| **Mouse Wheel** | Zoom in/out (centered on cursor). |
-| **Left-Click (Bands Step)** | Add/toggle a band marker. |
-| **Shift + Drag (Bands Step)** | Manually integrate an area. |
-| **Right-Click (Bands Step)** | Delete a band marker. |
-| **Right-Click (Lanes Step)** | Context menu: Split / Insert Gap / Merge. |
-| **Ctrl + Z** | Undo the last action. |
+| **Click** | Select a lane or band. |
+| **Drag a lane edge** | Move it (Find lanes). |
+| **Double-click in a lane** | Add a band there (Find bands). |
+| **Shift + drag in a lane** | Measure exactly the rows you drag over. |
+| **Right-click** | Split, merge or gap lanes; delete a band. |
+| **Wheel · Ctrl + drag** | Zoom · pan. The views around the blot follow. |
+| **← → · ↑ ↓** | Previous or next lane · band. |
+| **Ctrl + Enter** | Continue to the next step. |
+| **Ctrl + Z · Ctrl + Shift + Z** | Undo · redo. |

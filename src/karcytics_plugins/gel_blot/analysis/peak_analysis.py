@@ -213,32 +213,6 @@ def extract_lane_profile(
     return profile
 
 
-def estimate_noise_level(
-    profile: NDArray[np.float64],
-    baseline: NDArray[np.float64],
-) -> float:
-    """Estimate the noise level in a baseline-corrected profile.
-
-    Uses the median absolute deviation (MAD) of the corrected signal
-    as a robust noise estimator. The MAD is less sensitive to outliers
-    (i.e., actual peaks) than standard deviation.
-
-    Args:
-        profile: Raw intensity profile.
-        baseline: Estimated baseline.
-
-    Returns:
-        Estimated noise standard deviation.
-    """
-    corrected = profile - baseline
-    # MAD-based noise estimate (factor 1.4826 converts MAD to std)
-    mad = float(np.median(np.abs(corrected - np.median(corrected))))
-    noise = mad * 1.4826
-
-    # Guard against zero noise (perfectly uniform image)
-    return max(noise, 1e-6)
-
-
 def orient_profile_for_bands(
     smoothed: NDArray[np.float64],
     baseline: NDArray[np.float64],

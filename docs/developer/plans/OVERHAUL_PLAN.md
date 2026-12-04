@@ -369,7 +369,7 @@ Every checkpoint ends with:
   - The straighten angle now applies as you drag, type or use the arrows (it needed Enter); the shortcuts are a small card under ?; the start page is rebuilt (drop zone, the four stages on the sample blot, recent blots, tips).
   - 22 UI tests and 8 functional tests (`test_guide_and_export.py`).
 - [x] 3.9c **Polish after the second live look** (2026-10-24): the start page fills the window (stages in a 2 × 2 grid whose pictures grow, *What you take away*, no Academy card: none is planned for this module); the toolbar's icons stay visible after a theme change (`StyledButton`: the SDK button re-applies its own style on every change); captions inside cards no longer paint a dark box. One shared pointer (`Selection.pointer`): pointing at the blot, the ruler, the plan header, the column profile, a chart or a table row marks the same spot everywhere, with a crosshair and the lane tinted on the blot and the signal there in the status line. Every chart has labelled axes (`bench/charts.py`); the pane beside the blot starts level with the plan header and its chart takes the spare height; Normalise shows each lane's loading.
-- [ ] 3.10 **Parity gate.** Everything the old wizard does must work in the new bench:
+- [x] 3.10 **Parity gate.** Everything the old wizard does must work in the new bench:
   - invert, rotate, crop
   - lanes: auto, drag, split, merge, gap
   - bands: auto, add, delete, Shift+drag
@@ -382,6 +382,8 @@ Every checkpoint ends with:
   - `PonceauAnalyzer`, `ApplyScientificBandsAction`, `WesternBlotAnalyzer`
 
   Finally, lower the doctor baseline.
+
+  **Done (2026-12-04, 1.3.0):** on the user's call the workbench is the only UI. Deleted the wizard (`ui/gel_blot_panel.py`, `ui/steps/`, `setup_screen.py`, `results_widget.py`, `image_canvas.py`, `canvas_items.py`, `lane_profile_dialog.py`), the preview switch (`ui/workbench/legacy.py`, `preferences.py`), the legacy engine (`western_blot.py`, `ponceau.py`, `band_matching.py`, `image_utils.py`, `actions/`, `AnalysisState`), the wizard-only lane helpers (`split_lane_at`, `merge_lanes_at`, `insert_gap_at`) and their tests. The `ui.*` mypy exemption is gone (two narrowing fixes). Doctor warnings 302 → 15; baseline lowered. The legacy-engine xfails went with the engine.
 
 ### Phase 4: several images per membrane
 - [x] 4.1 Membrane rail: add images, assign roles, read exposure and channel from metadata (editable), thumbnails, saturated %, placement status. **Done:** the list sits at the top of Check image (`bench/membrane_views.py`); `session.other_images` adds, removes, sets the role and exposure. The exposure is read from any text the file carries (`model/exposure.py`); the SDK reader has no exposure field and only this plugin needs it. Per-image channel choice waits for 4.6. The sample blot now comes with a same-framed Ponceau-style stain (`synthetic.total_protein_spec`).

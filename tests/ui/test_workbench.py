@@ -24,9 +24,7 @@ from karcytics_plugins.gel_blot.analysis.synthetic import (
 )
 from karcytics_plugins.gel_blot.ui.workbench.bench.blot_canvas import Tool
 from karcytics_plugins.gel_blot.ui.workbench.guide.method_box import my_defaults
-from karcytics_plugins.gel_blot.ui.workbench.legacy import WizardPanel
 from karcytics_plugins.gel_blot.ui.workbench.panel import WorkbenchPanel
-from karcytics_plugins.gel_blot.ui.workbench.preferences import set_workbench_enabled
 from karcytics_plugins.gel_blot.ui.workbench.progress import StepState
 
 pytestmark = pytest.mark.ui
@@ -34,7 +32,7 @@ pytestmark = pytest.mark.ui
 
 @pytest.fixture(autouse=True)
 def private_config(tmp_path, monkeypatch):
-    """Keep preferences (recent images, defaults, the preview switch) out of the real home folder."""
+    """Keep preferences (recent images, defaults) out of the real home folder."""
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
     PluginConfig._instances.pop("gel_blot", None)
     yield
@@ -395,9 +393,7 @@ def test_every_step_paints(named):
     assert named.step is BY_ID[StepId.EXPORT]
 
 
-def test_the_preference_picks_the_panel():
-    assert get_panel_class() is WizardPanel
-    set_workbench_enabled(True)
+def test_the_workbench_is_the_panel():
     assert get_panel_class() is WorkbenchPanel
 
 

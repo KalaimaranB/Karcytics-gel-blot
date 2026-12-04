@@ -25,7 +25,7 @@ def to_prepare(session: BlotSession) -> list[int]:
     others = [
         i
         for i in m.others()
-        if m.images[i].placement is None or m.images[i].placement.method != PlaceMethod.FRAMING
+        if (placement := m.images[i].placement) is None or placement.method != PlaceMethod.FRAMING
     ]
     return [m.active, *others] if m.image is not None else []
 

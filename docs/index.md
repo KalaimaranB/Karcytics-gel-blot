@@ -6,7 +6,7 @@ densitometry protocol while removing human bias through automated lane mapping, 
 baseline subtraction, and objective peak-finding.
 
 - **[User Guide](user/00_USER_GUIDE.md)** — step-by-step instructions for running an analysis.
-- **[UI Architecture](developer/00_UI_ARCHITECTURE.md)** — how the Wizard-based pipeline and
-  ImageCanvas work under the hood.
+- **[UI Architecture](developer/00_UI_ARCHITECTURE.md)** — how the workbench, its session and
+  its commands fit together.
 - **[Analysis & Mathematics](developer/01_ANALYSIS_AND_MATH.md)** — Rolling Ball baselines, AUC
   integration, and SNR logic.

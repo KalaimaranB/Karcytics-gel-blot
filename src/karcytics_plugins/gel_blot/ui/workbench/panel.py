@@ -40,7 +40,6 @@ from ...analysis.pipeline import Stage
 from ...analysis.session import BlotSession
 from ...analysis.state import GelBlotState
 from ...analysis.steps import BY_ID, STEPS, Step, StepId, checklist, steps_in
-from . import preferences
 from .bench.bench import GESTURES, Bench
 from .bench.blot_canvas import Tool
 from .bench_presenter import BenchPresenter
@@ -513,10 +512,6 @@ class WorkbenchPanel(PluginBase):
     def _autosave(self, done) -> None:
         pm = self._project_manager()
         done(pm is not None and self._write(pm, quiet=True))
-
-    def populate_preferences(self, dialog: Any) -> None:
-        super().populate_preferences(dialog)
-        preferences.add_page(dialog)
 
     def begin_async_init(self) -> None:
         QTimer.singleShot(0, self.panel_ready.emit)

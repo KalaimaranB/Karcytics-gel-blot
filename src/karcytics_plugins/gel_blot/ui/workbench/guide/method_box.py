@@ -99,8 +99,9 @@ class MethodBox(QFrame):
         self.form.set_params(method.parameters())
         while self._citation_slot.count():
             item = self._citation_slot.takeAt(0)
-            if item is not None and item.widget() is not None:
-                item.widget().deleteLater()
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.deleteLater()
         if method.citations:
             self._citation_slot.addWidget(CitationLabel(method.label, method.citations))
         has_params = bool(method.parameters())

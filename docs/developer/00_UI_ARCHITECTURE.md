@@ -1,44 +1,47 @@
-# 🏛️ Western Blot: UI Architecture
+# Gel & Blot: UI Architecture
 
-The Western Blot plugin is designed as a state-driven wizard. This architecture ensures that any change in the pipeline (e.g., re-running lane detection) automatically propagates to all downstream steps.
+Gel & Blot has one UI: the **workbench** (`ui/workbench/`). The old step-by-step wizard and its separate results pane were removed in 1.3.0.
 
-## 1. Unified State: `AnalysisState`
+The design rule is that **views never change anything themselves**. Everything the user decides lives in one `BlotSession`. The views draw it, and they turn mouse gestures into calls to session commands.
 
-Everything related to the current analysis session is stored in a simple, serializable dataclass called `AnalysisState`. 
+## 1. The session: `analysis/session.py`
 
-- **State Independence**: Each analyzer (Western Blot or Ponceau) owns its own `AnalysisState`.
-- **State Persistence**: The state can be saved (via the "Save Workflow") and restored precisely, without recalculating.
+`BlotSession` owns the membrane, its undo history and everything derived from it. It has no Qt.
 
-## 2. Wizard & Pipeline Steps
+- **The membrane holds decisions only**: image paths, orientation, crop, lanes, bands, the plan, targets and chosen methods (`analysis/model/`).
+- **Commands** (`analysis/commands.py`, `analysis/image_commands.py`) are the only way to change it, for example `session.lanes.split(x)` or `session.bands.add(lane, y)`. Each command is one undo step. It also re-runs the automatic detections that depend on what it changed, in stage order: an image change finds lanes and bands again, and a lane edit finds bands again. The user's own bands are kept.
+- **Derivations** (`analysis/derive.py`) compute pixels, lane traces and detections on demand. Each result is cached by exactly the inputs it depends on, so undo, redo and loading need no bookkeeping.
+- **Saving** stores `GelBlotState` (`analysis/state.py`): the membrane as plain JSON, plus the steps the user confirmed. Pixels and numbers are recomputed on load.
 
-The UI consists of a `GelBlotPanel` which contains a `QStackedWidget`. Each step in the analysis is a `WizardStep`:
+## 2. The steps: `analysis/steps.py`
 
-1.  **LoadStep**: Image loading and preprocessing (invert, contrast, rotate, crop).
-2.  **LanesStep**: Detects vertical lane boundaries in the preprocessed image.
-3.  **BandsStep**: Extracts 1D profiles, estimates the baseline, and detects peaks.
-4.  **ResultsStep**: Normalization math and final densitometry.
+The workbench walks through fourteen steps in four stages: **Prepare, Lanes, Bands, Results**. `checklist(session, step)` says in plain words what is already right and what still needs the user. It reuses the QC checks (`analysis/qc.py`), so a problem is worded the same way everywhere. Each assay (`analysis/assays.py`) brings its own images, steps and wording.
 
-## 3. Communication System (Signals)
+## 3. The panel: `ui/workbench/panel.py`
 
-Steps communicate via the parent `GelBlotPanel` through dedicated `Signal` events:
+`WorkbenchPanel` is the plugin's `PluginBase`. `get_panel_class()` returns it. It builds the views, wires them up, and owns the lifecycle: the start page, moving between steps, undo, saving, loading, exporting and autosave.
 
-- `image_changed`: Fired when invert, contrast, or rotation is updated.
-- `lanes_detected`: Fired after a lane-detection pass or manual adjustment.
-- `bands_detected`: Fired after the band-picking stage.
-- `state_changed`: A global signal that triggers a refresh of the history/undo stack.
+```
+┌ step bar: Prepare | Lanes | Bands | Results · undo redo open save ? ┐
+├ the stage (the bench, or Compare / Figure / Export) ─┬ guide ───────┤
+└ status line ─────────────────────────────────────────┴──────────────┘
+```
 
-## 4. The Interactive Canvas: `ImageCanvas`
+| Part | Module | What it does |
+| --- | --- | --- |
+| Start page | `start_page.py`, `start_picker.py`, `start_setup.py` | Pick what you're measuring, then bring its images (a slot per image). |
+| Opening | `opening.py` | Opens a blot or adds its other images. Files are brought into the project first with the SDK's `bring_into_project`. |
+| Step bar | `journey.py` | The four stages as cards, each with a live thumbnail, a status line and its steps. |
+| Bench | `bench/bench.py` | The blot in the middle and, around it, only what the open step needs: ruler, plan header, targets, the step's pane, the strip. |
+| Canvas | `bench/blot_canvas.py` | Built on the SDK's `ImageView`. Reports intentions (`edge_moved`, `band_requested`, `window_drawn`, `rect_drawn`, `context_requested`) and never edits anything. |
+| Presenter | `bench_presenter.py` | The one place that connects bench and session. It redraws what a change touched, keeps the selection valid, and maps each gesture to its command. |
+| Guide panel | `guide/panel.py` | Every step has the same shape: where you are, the checklist, the step's controls, *Fine-tune* (method boxes with help, citation, reset and saving as your defaults), then Back and Continue. |
+| Results views | `views/` | Compare, Figure and Export, which use the whole stage. |
 
-The `ImageCanvas` is the central component for user interaction. It uses a custom `QGraphicsScene` with dedicated items:
+## 4. Shared selection: `bench/selection.py`
 
-- **`LaneBorderItem`**: Draggable vertical lines for boundary refinement.
-- **`BandOverlayItem`**: Selectable peaks that can be removed or added.
-- **`ResizableCropItem`**: Handles spatial cropping on the "base image."
+`Selection` is what the user clicked: a lane, a band in it, a target row, and which image the Prepare steps work on (`subject`). `Pointer` is where the mouse is, in image pixels. Every view shows the same spot: the blot, the ruler, the plan header, the profiles, the charts and the tables.
 
-## 5. Visual Results: `ResultsWidget`
+## 5. Several images per membrane
 
-The results widget is a dynamic aggregator. It receives the final `pandas` DataFrame from the `ResultsStep` and renders:
-
-- **Matplotlib Charts**: Visualizes the density comparison between samples.
-- **Data Tables**: Allows for quick audit and CSV/Excel export.
-- **Fold-Change Engine**: Automatically calculates relative density versus a control lane.
+A Ponceau or other total-protein photo is prepared with the blot's own steps (`prepare_order.py`). It is then lined up from the two crops, or from pairs of points (`line_up.py`). Its role decides how it is used. A total-protein image normalises each lane by its whole-lane signal.

@@ -1,6 +1,6 @@
 [project]
 name = "gel_blot"
-version = "1.2.4"
+version = "1.3.0"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.11, <3.13"
@@ -31,13 +31,25 @@ dev = [
 ]
 
 [tool.karcytics.plugin]
-released_at = "2026-11-25"
+released_at = "2026-12-04"
 id = "gel_blot"
 display_name = "Gel & Blot Analysis"
 min_core_version = "2.0.0"
 entry_point = "karcytics_plugins.gel_blot:initialize"
 process_model = "isolated"
 is_beta = true
+release_notes = """
+Gel & Blot 1.3.0
+
+- The guided workbench is now the only Gel & Blot UI. The old step-by-step wizard and the "Use the new workbench (preview)" preference are gone.
+- Doublets and Fit peaks; lane-edge and straight-line backgrounds.
+- Square a membrane photo up to its corners (found automatically, or marked by hand) and even out its lighting.
+- Find dust and specks inside lanes and exclude them in one click.
+- Multichannel files, an exposure advisor, and Typhoon .gel files.
+- Every export carries its methods and references.
+- Fixes found on real imager exports (LI-COR, RGB TIFF, Typhoon).
+- Needs Karcytics SDK 3.3.9 or newer (installed automatically).
+"""
 requires = ["task_scheduler", "logger", "event_bus"]
 tags = ["gel", "blot", "western blot", "densitometry", "ponceau", "total protein", "gel electrophoresis", "dot blot", "protein quantification", "bioinformatics"]
 homepage = "https://github.com/KalaimaranB/Karcytics-gel-blot"
@@ -108,19 +120,6 @@ module = [
     "karcytics.*",
     "shiboken6.*",
 ]
-ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-# Pre-existing debt from before this mypy config was enforced: GelBlotPanel
-# follows the SDK's documented pattern of attaching extra state directly onto
-# a WizardPanel instance at runtime (wizard.analyzer = ..., see
-# ui/gel_blot_panel.py's _on_start_analysis), which mypy can't see since
-# WizardPanel itself doesn't declare those attributes. Disabling attr-defined/
-# union-attr here (not repo-wide) rather than annotating ~300 individual call
-# sites by hand — scoped out of the biopro->karcytics_sdk migration
-# deliberately, tracked as follow-up, not silently dropped.
-module = ["karcytics_plugins.gel_blot.ui.*"]
-disable_error_code = ["attr-defined", "union-attr"]
 ignore_missing_imports = true
 
 [tool.uv.sources]
