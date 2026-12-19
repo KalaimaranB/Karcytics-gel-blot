@@ -57,6 +57,8 @@
         "src/karcytics_plugins/gel_blot/analysis/synthetic.py": "b068fe5e788c00676c0f4f3a3d314ce8bbe180790334cadd4d2c355ae433d8fd",
         "src/karcytics_plugins/gel_blot/analysis/tilt.py": "91511a2d79373c9e3d1eaffbad91407ba5b99493b70a130d918b45be561c90d8",
         "src/karcytics_plugins/gel_blot/citations.py": "f58b4dab02009c259ca79f006e4f3036a50f526d7dd8f0f8a35fcccc3830be20",
+        "src/karcytics_plugins/gel_blot/icon-light.png": "65b2732290dbc16a880d2565942a66f70645a3c9095e74eb07e3877d049bb9b1",
+        "src/karcytics_plugins/gel_blot/icon.png": "aa904d567be47a5c00bc2de559116590d976df31ebf7ed4d0f9362591689a83d",
         "src/karcytics_plugins/gel_blot/ui/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
         "src/karcytics_plugins/gel_blot/ui/workbench/__init__.py": "93061b110b2f965dec268cd362658b75ec9db1a6c7229f0492e9b8fd1b1a7861",
         "src/karcytics_plugins/gel_blot/ui/workbench/bench/__init__.py": "1887d282e49745f0a7329493948f678f8d9237b6b69eb0d3faa02a06f0cd6821",
@@ -100,6 +102,6 @@
         "src/karcytics_plugins/gel_blot/ui/workbench/views/figure.py": "e4b188fc216a93c4ed87e79cff46e588c519e17b67c935359dbeba4bcc654330",
         "src/karcytics_plugins/gel_blot/ui/workbench/views/options.py": "fe8f529ac3b5bd3c6fd0043c5565d1b0adc51cd9428b3c1d70b3c332e1fbd116",
         "src/karcytics_plugins/gel_blot/ui/workbench/widgets.py": "dcc950b193600b3f361cc7e8a510cffa8378e6ae2ab3e10d8170f04301e77374",
-        "src/karcytics_plugins/gel_blot/ui_daemon.py": "3e751d0a467bc04af546119b3e57bfb676b54cf24243fe29162323f8aca2ed78"
+        "src/karcytics_plugins/gel_blot/ui_daemon.py": "aa9104f5ace6ca551bac6b5184b10b5ffb61c11a6141aade4021773c53c9103d"
     }
 }

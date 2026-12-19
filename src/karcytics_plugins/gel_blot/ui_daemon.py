@@ -109,6 +109,7 @@ def main() -> None:
         window_title="Gel & Blot Analysis",
         window_size=(1400, 900),
         plugin_id="gel_blot",
+        icon_path=Path(__file__).parent / "icon.png",
     )
 
 
