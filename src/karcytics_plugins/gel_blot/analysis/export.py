@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from .session import BlotSession
 
 SOFTWARE = "Karcytics Gel & Blot"
+RESEARCH_USE = "For research use only. Not for use in diagnostic procedures."
 
 
 class ExportKind(StrEnum):
@@ -190,7 +191,10 @@ def methods(session: BlotSession) -> str:
 def methods_frame(session: BlotSession) -> pd.DataFrame:
     m = session.membrane
     entry = m.image
-    rows: list[tuple[str, str]] = [("Software", f"{SOFTWARE} {__version__}")]
+    rows: list[tuple[str, str]] = [
+        ("Software", f"{SOFTWARE} {__version__}"),
+        ("Use", RESEARCH_USE),
+    ]
     if entry is not None:
         rows.append(("Image", entry.path))
         if Path(entry.path).is_file():

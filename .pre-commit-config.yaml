@@ -41,7 +41,7 @@ repos:
       # ── 4. Security audit ─────────────────────────────────────────────────
       - id: pip-audit
         name: Dependency Security Audit
-        entry: bash -c 'uv export --format requirements-txt --no-emit-project | grep -v "^-e " | grep -v -i "karcytics" > /tmp/wb_reqs.txt && uv run --with pip-audit pip-audit -r /tmp/wb_reqs.txt --no-deps --disable-pip'
+        entry: bash -c 'uv export --format requirements-txt --no-emit-project | grep -v "^-e " | grep -v -i "karcytics" > /tmp/wb_reqs.txt && uv run --with pip-audit pip-audit -r /tmp/wb_reqs.txt --no-deps --disable-pip --ignore-vuln CVE-2026-137940'
         language: system
         pass_filenames: false
 

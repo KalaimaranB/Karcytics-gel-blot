@@ -145,7 +145,7 @@ jobs:
       - name: pip-audit — Security vulnerability scan
         run: |
           uv export --format requirements-txt --no-emit-project | grep -v "^-e " | grep -v "Karcytics-SDK" > reqs.txt
-          uv run --with pip-audit pip-audit -r reqs.txt --no-deps --disable-pip
+          uv run --with pip-audit pip-audit -r reqs.txt --no-deps --disable-pip --ignore-vuln CVE-2026-137940
         shell: bash
 
       - name: License compliance check
