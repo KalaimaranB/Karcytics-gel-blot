@@ -9,14 +9,17 @@ finds bands again, and the user's own bands are kept. Every number is
 derived from the membrane on demand (see ``derive``), so undo, redo and
 loading need no bookkeeping.
 
-No Qt here: the panel listens with ``add_listener`` and runs slow
-commands in a task.
+No Qt here: the panel listens with ``add_listener``. The slow work can run
+in a worker thread: ``Opening.prepare`` reads a file and finds its lanes and
+bands for ``open_image`` to show, and with ``specks.in_background`` the dust
+in the lanes is looked for through ``specks.job()`` rather than inside the
+quality checks.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -25,14 +28,13 @@ from karcytics_sdk.plugin.history import UndoHistory
 
 from .. import citations  # noqa: F401  (registers the citations the stages name)
 from . import assays
-from .artifacts import find_specks
 from .assays import Assay
 from .commands import BandCommands, LaneCommands, MembraneImages
-from .derive import REGISTRIES, Derivations, ImageLoader, method_of
+from .derive import REGISTRIES, Derivations, ImageLoader, SpeckJob, method_of
 from .exposure_advice import advise
 from .model.exposure import exposure_seconds
 from .model.geometry import Rect
-from .model.image import BlotImage, ImageEntry, ImageRole, Measured, auto_orientation
+from .model.image import BlotImage, ImageEntry, ImageRole, Measured, detect_dark_bands
 from .model.membrane import Membrane, Normalization, StageChoice
 from .model.placement import framing
 from .model.plan import LaneKind, LoadingPlan
@@ -44,14 +46,97 @@ from .results import ResultTable
 Listener = Callable[[set[Stage]], None]
 
 
+@dataclass(frozen=True)
+class Opening:
+    """A blot read from a file, with its lanes and bands found, not yet shown.
+
+    Made without touching any session, so it is safe in a worker thread while
+    the session goes on showing the blot that is open; ``open_image`` shows it.
+    """
+
+    membrane: Membrane
+    derive: Derivations
+
+    @classmethod
+    def prepare(
+        cls,
+        loader: ImageLoader,
+        path: str | Path,
+        plan: LoadingPlan | None = None,
+        choices: dict[str, tuple[str, dict[str, Any]]] | None = None,
+        assay: Assay | None = None,
+    ) -> Opening:
+        """Read `path` with `loader` and find its lanes and bands (see ``open_image``)."""
+        path = str(path)
+        derive = Derivations(loader)
+        entry = ImageEntry(path=path, exposure_s=exposure_seconds(path))
+        image = derive.image(Membrane(images=(entry,)))
+        assert image is not None  # the membrane has an image
+        entries = channel_entries(image, entry) if image.separate_channels else [entry]
+        for i, e in enumerate(entries):
+            dark = detect_dark_bands(image, e)
+            entries[i] = replace(e, orientation=replace(e.orientation, dark_bands=dark))
+        start = Membrane(images=tuple(entries), plan=plan or LoadingPlan())
+        choices = dict(choices or {})
+        if assay is not None:
+            start = replace(start, assay=assay.id)
+            choices["normalize"] = (assay.loading.value, {})
+        for family, (method, params) in choices.items():
+            if family in REGISTRIES:
+                registry = REGISTRIES[family]
+                start = start.with_choice(
+                    family, StageChoice.of(registry.get(method).id, registry.params(method, params))
+                )
+        return cls(derive.after_change(start, Stage.IMAGES), derive)
+
+
+class Specks:
+    """Dust and stray spots inside the lanes of the measured image, not yet excluded (4.8).
+
+    Headless, they are looked for when first asked for. The workbench sets
+    `in_background`: the quality checks then see only the specks already
+    found, and it runs `job()` in a worker thread and hands the result to
+    `keep`, so a full-size scan never stalls the window.
+    """
+
+    def __init__(self, session: BlotSession, forget_checks: Callable[[], None]) -> None:
+        self._session, self._forget_checks = session, forget_checks
+        self.in_background = False
+
+    def found(self) -> list[Rect]:
+        """The specks, looked for now if they aren't known yet."""
+        return self._session.derive.specks(self._session.membrane)
+
+    def counted(self, m: Membrane, derive: Derivations) -> int:
+        """How many there are in `m`; with `in_background`, of those already found."""
+        found = derive.known_specks(m) if self.in_background else derive.specks(m)
+        return len(found or ())
+
+    def job(self) -> SpeckJob | None:
+        """What looking for them still needs (None once they are known)."""
+        return self._session.derive.speck_job(self._session.membrane)
+
+    def keep(self, job: SpeckJob, found: list[Rect]) -> None:
+        """Remember what `job` found; the quality checks see it from now on."""
+        self._session.derive.keep_specks(job, found)
+        self._forget_checks()
+
+
 class BlotSession:
     def __init__(self, loader: ImageLoader = BlotImage.from_file) -> None:
+        self.loader = loader
         self._membrane = Membrane()
         self._derive = Derivations(loader)
         self.history: UndoHistory[Membrane] = UndoHistory()
         self.history.reset(self._membrane)
         self._listeners: list[Listener] = []
         self._memos: dict[str, tuple[Membrane, Any]] = {}
+
+        def forget_checks() -> None:
+            for name in ("qc", "issues"):
+                self._memos.pop(name, None)
+
+        self.specks = Specks(self, forget_checks)
         self.other_images = MembraneImages(self)
         self.images = self.other_images.prepare(None)  # the blot's
         self.lanes = LaneCommands(self)
@@ -102,12 +187,12 @@ class BlotSession:
 
     def open_image(
         self,
-        path: str | Path,
+        source: str | Path | Opening,
         plan: LoadingPlan | None = None,
         choices: dict[str, tuple[str, dict[str, Any]]] | None = None,
         assay: Assay | None = None,
     ) -> None:
-        """Start a new membrane from `path`: find lanes and bands. Clears undo.
+        """Start a new membrane from the file `source`: find lanes and bands. Clears undo.
 
         Only which way its bands run is read here; the tilt is found when
         Straighten opens, so Check image shows the image as the imager saved it.
@@ -116,30 +201,19 @@ class BlotSession:
         preferred method and parameters per family (their saved defaults);
         `assay` what is measured, which also picks the normalisation (none:
         guessed from the images, normalised the default way).
+
+        `source` may instead be an `Opening` prepared in a worker thread
+        (``Opening.prepare``), which has done all of that already.
         """
-        path = str(path)
-        self._derive.clear()
-        entry = ImageEntry(path=path, exposure_s=exposure_seconds(path))
-        image = self._derive.image(Membrane(images=(entry,)))
-        assert image is not None  # the membrane has an image
-        entries = channel_entries(image, entry) if image.separate_channels else [entry]
-        for i, e in enumerate(entries):
-            dark = auto_orientation(image, e).dark_bands
-            entries[i] = replace(e, orientation=replace(e.orientation, dark_bands=dark))
-        start = Membrane(images=tuple(entries), plan=plan or LoadingPlan())
-        choices = dict(choices or {})
-        if assay is not None:
-            start = replace(start, assay=assay.id)
-            choices["normalize"] = (assay.loading.value, {})
-        for family, (method, params) in choices.items():
-            if family in REGISTRIES:
-                registry = REGISTRIES[family]
-                start = start.with_choice(
-                    family, StageChoice.of(registry.get(method).id, registry.params(method, params))
-                )
-        m = self._derive.after_change(start, Stage.IMAGES)
-        self.history.reset(m, clean=False)
-        self._show(m)
+        opening = (
+            source
+            if isinstance(source, Opening)
+            else Opening.prepare(self.loader, source, plan, choices, assay)
+        )
+        self._derive = opening.derive
+        self._memos.clear()
+        self.history.reset(opening.membrane, clean=False)
+        self._show(opening.membrane)
 
     def load(self, membrane: Membrane) -> None:
         """Show a saved membrane as it was. Clears undo and marks it saved."""
@@ -215,7 +289,7 @@ class BlotSession:
             "auto_orient": self.images.auto_orient,
             "total_protein": lambda: self.normalise_by("total_protein"),
             "fit_peaks": lambda: self.set_choice("integrate", "peak_fit"),
-            "exclude_specks": lambda: self.images.exclude_all(specks(self)),
+            "exclude_specks": lambda: self.images.exclude_all(self.specks.found()),
         }
         return fixes[fix]() if fix in fixes else False
 
@@ -291,17 +365,30 @@ class BlotSession:
         return ""
 
     def qc_context(self) -> QCContext:
-        has_image = self._membrane.image is not None
-        return QCContext(
-            membrane=self._membrane,
-            image=self.blot_image() if has_image else None,
-            bands=self.band_table() if has_image else None,
-            normalizer_id=self.method("normalize")[0].id,
-            totals=self.lane_totals() if has_image else None,
-            integrator_id=self.method("integrate")[0].id,
-            specks=len(specks(self)) if has_image else 0,
-            exposure_advice=tuple(advise(self)) if has_image else (),
-        )
+        """What the quality checks read, made once per membrane; its specks and exposure
+        advice are worked out only when a check asks for them.
+        """
+
+        def build() -> QCContext:
+            m, derive = self._membrane, self._derive
+            if m.image is None:
+                return QCContext(
+                    m, None, None, self.method("normalize")[0].id,
+                    integrator_id=self.method("integrate")[0].id,
+                )  # fmt: skip
+
+            return QCContext(
+                membrane=m,
+                image=self.blot_image(),
+                bands=self.band_table(),
+                normalizer_id=self.method("normalize")[0].id,
+                totals=self.lane_totals(),
+                integrator_id=self.method("integrate")[0].id,
+                count_specks=lambda: self.specks.counted(m, derive),
+                find_advice=lambda: tuple(advise(m, derive)),
+            )
+
+        return cast(QCContext, self._memo("qc", build))
 
     def issues(self) -> list[Issue]:
         return cast(list[Issue], self._memo("issues", lambda: run_checks(self.qc_context())))
@@ -322,8 +409,7 @@ def channel_entries(image: BlotImage, entry: ImageEntry) -> list[ImageEntry]:
 
 def specks(session: BlotSession) -> list[Rect]:
     """Dust and stray spots inside the lanes of the measured image, not yet excluded."""
-    measured = session.measured()
-    return find_specks(measured.signal, session.membrane.lanes) if measured is not None else []
+    return session.specks.found()
 
 
 def _changed_stages(old: Membrane, new: Membrane) -> set[Stage]:
