@@ -25,15 +25,15 @@ A Ponceau photo is prepared with the same steps as the blot, one image after the
 
 - **Background**: the dashed line in the lane profile is what is subtracted. It should hug the baseline between bands and never cut through one.
 - **Find bands**: every band should have a box. Double-click to add one, right-click to delete it, and Shift + drag to set the exact rows.
-- **Name proteins**: bands at the same height across lanes form a row. Name each row beside the blot.
+- **Name proteins**: bands at the same height across lanes form a row. Name each row beside the blot. A row named like a loading control (actin, GAPDH, tubulin…) is set as the loading control; you can change its role. × beside a name forgets it, and the row's bands stay.
 - **Sizes**: the ladder lane gives every band a size in kDa. This step is optional for now.
 
 ## Results
 
 - **Normalise**: divide each protein by a loading control or by the total protein in the same lane, then compare each lane with a control lane.
-- **Compare**: each group's mean, spread and fold change. Ctrl + C copies a table.
+- **Compare**: each group's mean, spread and fold change. Fold changes are averaged as geometric means, so 2 and 0.5 average to 1. A mean marked * includes saturated lanes, so it is a bound. Ctrl + C copies a table.
 - **Figure**: a preview of the planned journal figure.
-- **Export**: CSV, Excel and PNG, or a preset. Every file carries the methods, the settings used and their references.
+- **Export**: an Excel workbook, a tidy CSV table, the lane profiles and the workflow, or a preset. Every export carries the methods, the settings used and their references. Names that start like a spreadsheet formula (=, +, -, @) are written as text, and the Methods sheet names the image file without its folder.
 
 Each method can be fine-tuned under *Fine-tune* in the guide panel, which also shows its help and citation. *Save as my defaults* keeps your settings for the next blot.
 
