@@ -8,7 +8,8 @@ import numpy as np
 import pytest
 from karcytics_sdk.plugin.io import PluginConfig
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QPushButton, QWidget
+from PySide6.QtGui import QFontInfo
+from PySide6.QtWidgets import QPushButton, QWidget
 
 from karcytics_plugins.gel_blot import get_panel_class
 from karcytics_plugins.gel_blot.analysis import assays
@@ -578,6 +579,14 @@ def _widest(page: QWidget, count: int = 3) -> list[str]:
     ]
 
 
+def _font_of(widget: QWidget) -> str:
+    """The font `widget` really draws with, and the screen it measures against."""
+    info = QFontInfo(widget.font())
+    screen = widget.screen()
+    dpi = f"{screen.logicalDotsPerInch():g} dpi" if screen else "no screen"
+    return f"{info.family()} {info.pixelSize()}px ({widget.font().toString()}), {dpi}"
+
+
 def test_every_step_fits_the_guide_panel(sample):
     """Nothing in a step's controls is wider than the guide, which never scrolls sideways."""
     room = sample.guide.maximumWidth() - 32  # the guide's side margins
@@ -586,11 +595,8 @@ def test_every_step_fits_the_guide_panel(sample):
         for sid, page in sample.guide.pages.items()
         if page.minimumSizeHint().width() > room
     }
-    app = QApplication.instance()
-    font = app.font() if isinstance(app, QApplication) else None
-    style = app.style().metaObject().className() if isinstance(app, QApplication) else "?"
-    setting = f"style {style}, font {font.family() if font else '?'} {font.pointSizeF() if font else ''}pt"
-    assert not wide, f"room {room}px, {setting}: {wide}"
+    button = sample.guide.findChild(QPushButton)
+    assert not wide, f"room {room}px, button font {_font_of(button) if button else '?'}: {wide}"
 
 
 def test_the_turn_buttons_above_the_image_turn_the_shown_photo(sample):
