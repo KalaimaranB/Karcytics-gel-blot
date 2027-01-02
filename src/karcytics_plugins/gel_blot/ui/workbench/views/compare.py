@@ -334,6 +334,6 @@ class CompareView(QWidget):
             lines.append(f"{ok} No saturated bands.")
         lines.append(
             f"{warn} All lanes are on one blot: they show this blot's spread, not the experiment's. "
-            "Replicate blots arrive with Experiment mode (Phase 7)."
+            "Replicate blots are coming with Experiment mode."
         )
         return "<br>".join(lines)

@@ -70,7 +70,7 @@ class Assay:
     #: (heading, text) for the start page.
     start_tips: tuple[tuple[str, str], ...] = ()
     outputs: str = ""
-    coming: str = ""  # the overhaul phase that brings it, when it isn't there yet
+    coming: str = ""  # the overhaul phase that brings it (for developers; never shown)
 
     @property
     def stain(self) -> ImageSlot | None:

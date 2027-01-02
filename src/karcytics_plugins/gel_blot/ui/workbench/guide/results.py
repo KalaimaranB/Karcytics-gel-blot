@@ -119,7 +119,6 @@ class CompareControls(StepControls):
         self.choices = choices
         self.box.addWidget(
             ComingCard(
-                "Phase 7",
                 "Pick a question, get a recommended test with exact p-values, effect sizes and "
                 "assumption checks. Today: each group's mean, spread and ratio.",
             )
@@ -174,7 +173,6 @@ class FigureControls(StepControls):
         self.choices = choices
         self.box.addWidget(
             ComingCard(
-                "Phase 8",
                 "Export at journal sizes (TIFF, PNG, SVG, PDF) with the uncropped supplement. "
                 "This is a live preview of the layout.",
             )

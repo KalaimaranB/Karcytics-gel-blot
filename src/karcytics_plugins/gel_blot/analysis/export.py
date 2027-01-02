@@ -56,7 +56,7 @@ class ExportOption:
     title: str
     description: str
     formats: tuple[str, ...]
-    coming: str = ""  # the overhaul phase that adds it, when it isn't there yet
+    coming: str = ""  # the overhaul phase that adds it (for developers; never shown)
 
 
 OPTIONS: tuple[ExportOption, ...] = (

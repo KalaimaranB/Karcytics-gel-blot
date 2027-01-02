@@ -317,7 +317,6 @@ class SizesControls(StepControls):
         super().__init__(session, parent)
         self.box.addWidget(
             ComingCard(
-                "Phase 6",
                 "Ladder presets (Kaleidoscope, PageRuler, your own) and the fit that gives every "
                 "band a size in kDa. Until then sizes show as rows, and this step can be skipped.",
             )

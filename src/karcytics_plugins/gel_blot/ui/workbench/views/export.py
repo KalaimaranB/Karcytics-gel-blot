@@ -40,7 +40,7 @@ class ExportCard(QFrame):
         text = BioCaptionLabel(option.description)
         text.setWordWrap(True)
         formats = QLabel(
-            "  ".join(option.formats) + (f"   ·   {option.coming}" if option.coming else "")
+            "  ".join(option.formats) + ("   ·   coming soon" if option.coming else "")
         )
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 10, 12, 10)

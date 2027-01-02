@@ -248,15 +248,15 @@ class Placeholder(QFrame):
 
 
 class ComingCard(QFrame):
-    """A note that a step or option arrives in a later phase, and what to do until then."""
+    """A note that a step or option isn't there yet, and what to do until then."""
 
-    def __init__(self, phase: str, text: str, parent: QWidget | None = None) -> None:
+    def __init__(self, text: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("GelBlotComing")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(2)
-        title = QLabel(f"Coming in {phase}")
+        title = QLabel("Coming soon")
         body = QLabel(text)
         body.setWordWrap(True)
         layout.addWidget(title)
