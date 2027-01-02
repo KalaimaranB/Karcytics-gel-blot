@@ -21,7 +21,7 @@
         "src/karcytics_plugins/gel_blot/analysis/commands.py": "efc2f7c73c6e11cfbdb522f51a1abdd44edb031ade8f7d23b075f414030cfdba",
         "src/karcytics_plugins/gel_blot/analysis/derive.py": "709c2bc9bb659f61d7d81fab41fee60136403af0230b5dcb60d2b9ec9a3f6eb3",
         "src/karcytics_plugins/gel_blot/analysis/editor.py": "6ca5959eec28cd71bea03a3d7ea449b52407e4b37d312083c5e1df4b509bf195",
-        "src/karcytics_plugins/gel_blot/analysis/export.py": "da8d16507ec6d16f9fdaae32977b2dcaa08217ebc942c2391d186f6c36939995",
+        "src/karcytics_plugins/gel_blot/analysis/export.py": "c06ad242a574a85a155f15e67a9a693ddaf9c88eb584fdb8fd8bf7a46ff6777d",
         "src/karcytics_plugins/gel_blot/analysis/exposure_advice.py": "a131208eb6a4f72e8bc0320e7f52b2b9e3dc63da357494453dc59d129519683f",
         "src/karcytics_plugins/gel_blot/analysis/groups.py": "747b270d5d7e896bb0643cd88ad93f984602022db3657fec72aa4acafcf66cd7",
         "src/karcytics_plugins/gel_blot/analysis/image_commands.py": "ecd0e97c9c545538ed18b34143434eb5f336c26f803bee36597e085e95fb03c1",

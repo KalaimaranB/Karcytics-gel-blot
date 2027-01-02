@@ -5,6 +5,11 @@ methods, QC) as data frames; ``write(session, kinds, folder, stem)`` writes
 the chosen exports and returns the files. Every export carries the methods
 paragraph, the parameters used and the image's SHA-256, so a number can
 always be traced back to the pixels and settings that made it.
+
+Exports leave the lab (to journals and collaborators), so images are named
+by file name only: a full path names the user's folders, often their
+login. Text a spreadsheet would run as a formula (a lane named
+"=HYPERLINK(…)") is written as plain text.
 """
 
 from __future__ import annotations
@@ -197,7 +202,7 @@ def methods_frame(session: BlotSession) -> pd.DataFrame:
         ("Use", RESEARCH_USE),
     ]
     if entry is not None:
-        rows.append(("Image", entry.path))
+        rows.append(("Image", Path(entry.path).name))
         if Path(entry.path).is_file():
             rows.append(("Image SHA-256", sha256(entry.path)))
         o = entry.orientation
@@ -233,7 +238,7 @@ def methods_frame(session: BlotSession) -> pd.DataFrame:
 def _other_image_rows(entry: ImageEntry) -> list[tuple[str, str]]:
     """Another image of the membrane: what it is, its checksum and how it was lined up."""
     label = entry.role.label
-    rows = [(label, entry.path)]
+    rows = [(label, Path(entry.path).name)]
     if Path(entry.path).is_file():
         rows.append((f"{label} SHA-256", sha256(entry.path)))
     if entry.exposure_s:
@@ -282,23 +287,51 @@ def workbook(session: BlotSession) -> dict[str, pd.DataFrame]:
     }
 
 
+#: A cell starting with one of these is read as a formula by Excel, LibreOffice and Sheets.
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _as_text(value: object) -> object:
+    """`value`, with a ' in front when a spreadsheet would run it as a formula.
+
+    A lone "+" or "−" (a factor level) and a number such as "-5" are left as
+    they are: neither can be a formula.
+    """
+    if not isinstance(value, str) or len(value) < 2 or not value.startswith(_FORMULA_START):
+        return value
+    try:
+        float(value)
+    except ValueError:
+        return "'" + value
+    return value
+
+
+def spreadsheet_safe(frame: pd.DataFrame) -> pd.DataFrame:
+    """`frame` with every text cell and heading that would run as a formula made plain text."""
+    out = frame.rename(columns=lambda c: _as_text(c))
+    for column in out.columns:
+        if not pd.api.types.is_numeric_dtype(out[column]):
+            out[column] = out[column].map(_as_text)
+    return out
+
+
 def _write_workbook(session: BlotSession, folder: Path, stem: str) -> list[Path]:
     path = folder / f"{stem}_results.xlsx"
     with pd.ExcelWriter(path) as writer:
         for name, frame in workbook(session).items():
-            frame.to_excel(writer, sheet_name=name, index=False)
+            spreadsheet_safe(frame).to_excel(writer, sheet_name=name, index=False)
     return [path]
 
 
 def _write_tidy(session: BlotSession, folder: Path, stem: str) -> list[Path]:
     path = folder / f"{stem}_results.csv"
-    results_frame(session).to_csv(path, index=False)
+    spreadsheet_safe(results_frame(session)).to_csv(path, index=False)
     return [path]
 
 
 def _write_profiles(session: BlotSession, folder: Path, stem: str) -> list[Path]:
     path = folder / f"{stem}_profiles.csv"
-    profiles_frame(session).to_csv(path, index=False)
+    spreadsheet_safe(profiles_frame(session)).to_csv(path, index=False)
     return [path]
 
 
