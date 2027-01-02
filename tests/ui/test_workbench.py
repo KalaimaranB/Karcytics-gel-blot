@@ -8,7 +8,8 @@ import numpy as np
 import pytest
 from karcytics_sdk.plugin.io import PluginConfig
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtGui import QFontInfo
+from PySide6.QtWidgets import QPushButton, QWidget
 
 from karcytics_plugins.gel_blot import get_panel_class
 from karcytics_plugins.gel_blot.analysis import assays
@@ -50,17 +51,24 @@ def panel(qtbot):
     return p
 
 
-@pytest.fixture
-def sample(panel):
-    panel.start.btn_sample.click()
+def opened(qtbot, panel: WorkbenchPanel) -> WorkbenchPanel:
+    """Wait for the image being opened in the background to show (and what follows it)."""
+    qtbot.waitUntil(lambda: not panel.opener.busy, timeout=30_000)
+    assert panel.session.membrane.image is not None
     return panel
 
 
 @pytest.fixture
-def stain_free(panel):
+def sample(qtbot, panel):
+    panel.start.btn_sample.click()
+    return opened(qtbot, panel)
+
+
+@pytest.fixture
+def stain_free(qtbot, panel):
     """The sample as a stain-free western: its total-protein image lines itself up."""
     panel.opener.open_sample(assays.WESTERN_STAIN_FREE.id)
-    return panel
+    return opened(qtbot, panel)
 
 
 @pytest.fixture
@@ -88,9 +96,10 @@ def test_the_sample_opens_on_the_first_step_with_lanes_and_bands(sample):
     assert m.bands
 
 
-def test_opening_an_image_remembers_it(panel, tmp_path):
+def test_opening_an_image_remembers_it(qtbot, panel, tmp_path):
     path = make_blot(sample_spec()).write_tiff(tmp_path / "mine.tif")
     panel.opener.open_image(str(path))
+    opened(qtbot, panel)
     assert str(path) in (PluginConfig("gel_blot").get("recent_images") or [])
 
 
@@ -337,12 +346,13 @@ def test_a_fine_tune_setting_is_applied_after_typing_stops(sample, qtbot):
     qtbot.waitUntil(lambda: sample.session.method("bands")[1]["min_snr"] == 15.0, timeout=3000)
 
 
-def test_saved_defaults_apply_to_the_next_blot(sample, tmp_path):
+def test_saved_defaults_apply_to_the_next_blot(qtbot, sample, tmp_path):
     box = next(b for b in sample.guide.pages[StepId.BANDS].boxes if b._family == "bands")
     box.form.set_display_values({"min_snr": 7.0})
     box.btn_save.click()
     assert my_defaults()["bands"]["params"]["min_snr"] == 7.0
     sample.opener.open_image(str(make_blot(sample_spec()).write_tiff(tmp_path / "next.tif")))
+    opened(qtbot, sample)
     assert sample.session.method("bands")[1]["min_snr"] == 7.0
 
 
@@ -414,21 +424,22 @@ def test_a_coming_assay_cannot_be_picked(panel):
     assert not card.available
 
 
-def test_starting_opens_the_blot_and_adds_the_stain(panel, tmp_path):
+def test_starting_opens_the_blot_and_adds_the_stain(qtbot, panel, tmp_path):
     blot = make_blot(sample_spec()).write_tiff(tmp_path / "blot.tif")
     stain = make_blot(sample_spec()).write_tiff(tmp_path / "stain.tif")
     panel.start.choose_assay(assays.WESTERN_STAIN_FREE.id)
     panel.start.setup.set_path(0, str(blot))
     panel.start.setup.set_path(1, str(stain))
     panel.start.setup.btn_start.click()
-    m = panel.session.membrane
+    m = opened(qtbot, panel).session.membrane
     assert m.assay == assays.WESTERN_STAIN_FREE.id
     assert [e.role for e in m.images] == [ImageRole.SIGNAL, ImageRole.TOTAL_PROTEIN]
     assert PluginConfig("gel_blot").get("last_assay") == assays.WESTERN_STAIN_FREE.id
 
 
-def test_a_single_image_assay_has_no_line_up_step(panel):
+def test_a_single_image_assay_has_no_line_up_step(qtbot, panel):
     panel.opener.open_sample(assays.WESTERN_HOUSEKEEPING.id)
+    opened(qtbot, panel)
     assert StepId.PLACE not in [s.id for s in panel.steps]
     assert not panel.bar.cards[0].buttons[StepId.PLACE].isVisibleTo(panel.bar)
     panel.go_to(StepId.CROP)
@@ -489,7 +500,9 @@ def test_normalise_shows_the_stain_the_lanes_are_divided_by(sample):
     assert sample.presenter.stain_shown() is None
 
 
-def test_an_image_picked_from_outside_the_project_is_offered_a_copy(panel, tmp_path, monkeypatch):
+def test_an_image_picked_from_outside_the_project_is_offered_a_copy(
+    qtbot, panel, tmp_path, monkeypatch
+):
     """Like the other modules: the SDK offers to copy it into the project's assets."""
     from types import SimpleNamespace
     from unittest.mock import patch
@@ -514,6 +527,7 @@ def test_an_image_picked_from_outside_the_project_is_offered_a_copy(panel, tmp_p
     with patch("karcytics_sdk.plugin.dialogs.ask_yes_no", return_value=True) as asked:
         assert panel.opener.open_image(str(picked))
     asked.assert_called_once()
+    opened(qtbot, panel)
     assert added == [True] and panel.session.membrane.image.path == str(copied)
 
 
@@ -554,15 +568,35 @@ def test_marking_four_corners_by_hand_squares_the_photo_up(sample, qtbot):  # 4.
     assert not presenter.corners.active and canvas.tool == Tool.SELECT
 
 
+def _widest(page: QWidget, count: int = 3) -> list[str]:
+    """The widest widgets on `page` that hold no other widgets, to say what overflows."""
+    leaves = [w for w in page.findChildren(QWidget) if not w.findChildren(QWidget)]
+    leaves.sort(key=lambda w: w.minimumSizeHint().width(), reverse=True)
+    return [
+        f"{type(w).__name__} {(getattr(w, 'text', lambda: '')() or '')[:30]!r} "
+        f"{w.minimumSizeHint().width()}px"
+        for w in leaves[:count]
+    ]
+
+
+def _font_of(widget: QWidget) -> str:
+    """The font `widget` really draws with, and the screen it measures against."""
+    info = QFontInfo(widget.font())
+    screen = widget.screen()
+    dpi = f"{screen.logicalDotsPerInch():g} dpi" if screen else "no screen"
+    return f"{info.family()} {info.pixelSize()}px ({widget.font().toString()}), {dpi}"
+
+
 def test_every_step_fits_the_guide_panel(sample):
     """Nothing in a step's controls is wider than the guide, which never scrolls sideways."""
     room = sample.guide.maximumWidth() - 32  # the guide's side margins
     wide = {
-        sid.name: page.minimumSizeHint().width()
+        sid.name: (page.minimumSizeHint().width(), _widest(page))
         for sid, page in sample.guide.pages.items()
         if page.minimumSizeHint().width() > room
     }
-    assert not wide
+    button = sample.guide.findChild(QPushButton)
+    assert not wide, f"room {room}px, button font {_font_of(button) if button else '?'}: {wide}"
 
 
 def test_the_turn_buttons_above_the_image_turn_the_shown_photo(sample):
@@ -584,3 +618,75 @@ def test_clicking_an_image_in_the_list_prepares_it(sample, qtbot):
     photo = next(r for r in rows if r.index == 1)
     qtbot.mouseClick(photo, Qt.MouseButton.LeftButton)
     assert sample.presenter.prepared == 1
+
+
+# ── Slow work off the GUI thread ─────────────────────────────────────────
+
+
+def test_an_image_opens_in_the_background_one_at_a_time(qtbot, panel, tmp_path):
+    path = str(make_blot(sample_spec()).write_tiff(tmp_path / "mine.tif"))
+    assert panel.opener.open_image(path, picked=False)
+    assert panel.opener.busy and panel.session.membrane.image is None  # the panel goes on
+    assert not panel.opener.open_image(path, picked=False)
+    opened(qtbot, panel)
+    assert panel.pages.currentIndex() == 1 and panel.step.id == StepId.IMAGE
+
+
+def test_an_image_that_cannot_be_read_says_so(qtbot, panel, tmp_path, monkeypatch):
+    errors = []
+    monkeypatch.setattr(
+        "karcytics_plugins.gel_blot.ui.workbench.opening.show_error",
+        lambda _parent, title, text: errors.append((title, text)),
+    )
+    broken = tmp_path / "broken.tif"
+    broken.write_bytes(b"not an image")
+    assert panel.opener.open_image(str(broken), picked=False)
+    qtbot.waitUntil(lambda: bool(errors), timeout=30_000)
+    assert not panel.opener.busy and panel.session.membrane.image is None
+    assert errors[0][0] == "Could not open the image" and "broken.tif" in errors[0][1]
+
+
+def test_dust_is_found_in_the_background_and_added_to_the_checklist(qtbot, panel, tmp_path):
+    from karcytics_plugins.gel_blot.analysis.synthetic import Band, BlotSpec
+
+    bands = tuple(Band(lane, "A", 50, 0.2 + 0.2 * lane, 3.0) for lane in range(4))
+    blot = make_blot(BlotSpec(n_lanes=4, bands=bands, noise=0.004, seed=3, speckles=10))
+    panel.opener.open_image(str(blot.write_tiff(tmp_path / "dusty.tif")), picked=False)
+    opened(qtbot, panel)
+    panel.go_to(StepId.CROP)
+
+    def flagged() -> bool:
+        return any(item.fix == "exclude_specks" for item in panel.guide.checklist._shown)
+
+    qtbot.waitUntil(flagged, timeout=30_000)
+    assert panel.session.specks.job() is None and not panel.specks.busy
+
+
+def test_closing_while_opening_drops_the_result(qtbot, panel, tmp_path):
+    from PySide6.QtCore import QThreadPool
+
+    path = str(make_blot(sample_spec()).write_tiff(tmp_path / "mine.tif"))
+    panel.opener.open_image(path, picked=False)
+    panel.opener.cleanup()
+    assert QThreadPool.globalInstance().waitForDone(30_000)
+    qtbot.wait(50)  # any queued result would be delivered now
+    assert panel.session.membrane.image is None
+
+
+def test_a_named_row_can_be_forgotten_and_its_bands_stay(named):
+    named.go_to(StepId.PROTEINS)
+    controls = named.controls[StepId.PROTEINS]
+    bands = named.session.membrane.bands
+    r = next(i for i, t in enumerate(controls._rows) if t.name == "p-AKT")
+    controls.table.cellWidget(r, 2).click()
+    assert "p-AKT" not in [t.name for t in named.session.membrane.targets]
+    assert named.session.membrane.bands == bands
+
+
+def test_compare_shows_fold_changes_as_geometric_means(named):
+    named.session.apply_fix("loading:GAPDH")
+    named.session.apply_fix("control:1")
+    named.go_to(StepId.COMPARE)
+    assert "geometric mean" in named.compare.chart_header.note.text()
+    assert "lanes on this blot" in named.compare.answer.text()
+    assert named.compare.groups.item(0, 3).text().startswith("×")

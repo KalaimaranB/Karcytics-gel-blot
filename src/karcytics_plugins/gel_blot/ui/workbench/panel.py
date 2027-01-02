@@ -5,6 +5,10 @@ Everything the user decides lives in a ``BlotSession``; the bench draws it
 shows where you are. This class owns the plugin's lifecycle: the start
 page, moving between steps, undo, saving, loading, exporting and autosave.
 
+Slow work runs in the SDK's task scheduler, off the GUI thread: opening an
+image (see ``Opener``) and looking for dust in the lanes, which the
+checklist shows once it is found.
+
 ┌ step bar: Prepare | Lanes | Bands | Results · undo redo open save ? ┐
 ├ the stage (the bench, or Compare / Figure / Export) ─┬ guide ───────┤
 └ status line ─────────────────────────────────────────┴──────────────┘
@@ -61,6 +65,7 @@ from .line_up import LineUp
 from .opening import Opener
 from .prepare_order import PREPARE_STEPS, PrepareOrder, last_prepare
 from .progress import Progress, plural
+from .speck_finder import SpeckFinder
 from .start_page import StartPage
 from .views.compare import CompareView
 from .views.export import ExportView
@@ -117,6 +122,7 @@ class WorkbenchPanel(PluginBase):
         self.start = StartPage()
         self.line_up = LineUp(self.session, self)
         self.opener = Opener(self.session, self, self._opened)
+        self.specks = SpeckFinder(self.session, self._refresh_checks, self.logger)
         self.bench = Bench(self.session, self.line_up, self.opener.choose_other)
         self.presenter = BenchPresenter(self.session, self.bench, self.line_up, self)
         self.order = PrepareOrder(self.session, self.bench.selection)
@@ -360,13 +366,12 @@ class WorkbenchPanel(PluginBase):
         self.presenter.refresh(changed)
         self.guide.sync(self.step)
         self._refresh_chrome()
+        self.specks.look()
 
     def _refresh_chrome(self) -> None:
         """The checklist, the step bar and the open Results view, after any change."""
         if self.session.membrane.image is None:
             return
-        on = self.order.shown if self.step.id in PREPARE_STEPS else None
-        self.guide.show_checklist(checklist(self.session, self.step.id, on))
         if self.step.id == StepId.EXPORT:
             self.guide.next.setText(f"{self._next_text()} →")
         elif self.step.id in PREPARE_STEPS:  # the image shown, and what comes next, may differ
@@ -374,6 +379,19 @@ class WorkbenchPanel(PluginBase):
                 self.step, self.steps, self.session.assay, self._next_text(), self.order.name()
             )
         self.bar.show_assay(self.session.assay)
+        self._refresh_checks()
+        view = self.stage.currentWidget()
+        if isinstance(view, CompareView | FigureView | ExportView):
+            view.refresh()
+
+    def _refresh_checks(self) -> None:
+        """The checklist and the step bar's marks: what reads the quality checks (and only
+        that, when specks are found: the step's controls may be mid-edit).
+        """
+        if self.session.membrane.image is None:
+            return
+        on = self.order.shown if self.step.id in PREPARE_STEPS else None
+        self.guide.show_checklist(checklist(self.session, self.step.id, on))
         states = self.progress.states(self.step)
         shown = shown_image(self.session)
         bars = self.progress.bars()
@@ -384,9 +402,6 @@ class WorkbenchPanel(PluginBase):
                 self.progress.status(card.group),
                 thumbnail(shown, self.session.membrane, card.group, bars),
             )
-        view = self.stage.currentWidget()
-        if isinstance(view, CompareView | FigureView | ExportView):
-            view.refresh()
 
     # ── Keys ─────────────────────────────────────────────────────────────
 
@@ -518,5 +533,7 @@ class WorkbenchPanel(PluginBase):
         QTimer.singleShot(0, self.data_ready.emit)
 
     def cleanup(self) -> None:
+        self.opener.cleanup()
+        self.specks.cleanup()
         self.bench.canvas.cleanup()
         super().cleanup()
