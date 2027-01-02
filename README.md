@@ -2,30 +2,42 @@
 
 > Formerly *Western Blot Densitometry*. Since 1.3.0 the guided workbench is the only UI; the old wizard is gone. Ongoing work: [the overhaul plan](./docs/developer/plans/OVERHAUL_PLAN.md).
 
-This module provides a high-precision pipeline for quantifying Western Blot and Ponceau S stains. It replicates the gold-standard ImageJ protocol while removing human bias through automated peak-finding and dynamic lane mapping.
+A Karcytics plugin for gel and blot densitometry: Western blots normalised to a Ponceau S or stain-free total-protein image or to a housekeeping protein, and Coomassie or silver-stained protein gels. More gel and blot types are planned.
 
-## Overview
-The Karcytics Western Blot plugin treats gel images as a series of 1D intensity signals. To achieve this, it uses a multi-stage mathematical engine that handles everything from background subtraction to fold-change normalization.
+## How it measures
 
-## 📚 Deep Dive: Support Documentation
+A guided workbench takes you from the raw image to a table of fold changes in fourteen steps:
 
-| Document | Description |
+1. **Signal.** Pixels become signal that grows with the amount of stain, read against the detector's own range. Display contrast never changes a number.
+2. **Prepare.** Straighten (automatic tilt), crop, exclude dust, and line up a stain or ladder photo with the blot.
+3. **Lanes.** Found from the column profile's repeat, or set by hand.
+4. **Background.** Each lane's profile (the median across its centre) has a baseline subtracted: rolling ball by default, or asymmetric least squares, the membrane beside the lane, a straight line, or none.
+5. **Bands.** Peaks that stand clear of the noise, found on all lanes at once so every lane is measured over the same rows. Close pairs are split when two Gaussians fit clearly better than one.
+6. **Amounts.** Each band's window is summed above the background, or a Gaussian is fitted to bands that touch.
+7. **Results.** Each band is divided by its lane's loading control or total protein, then compared with a control lane. Group fold changes are averaged as geometric means. Saturated values are flagged as bounds.
+
+The same image and settings always give the same numbers. Every automatic choice is saved with the workflow, and every export carries a Methods text with the settings used and the papers behind them.
+
+## Documentation
+
+| Document | What's in it |
 | :--- | :--- |
-| **[Analysis & Mathematics](./docs/developer/01_ANALYSIS_AND_MATH.md)** | Nitty-gritty details on Rolling Ball baselines, AUC integration, and SNR logic. |
-| **[UI Architecture](./docs/developer/00_UI_ARCHITECTURE.md)** | How the workbench, its session and its commands fit together. |
-| **[User Guide](./docs/user/00_USER_GUIDE.md)** | Step-by-step instructions and a quick-reference for the new split/merge interactions. |
+| **[User guide](./docs/user/00_USER_GUIDE.md)** | The fourteen steps, and a mouse and keyboard reference. |
+| **[Analysis and mathematics](./docs/developer/01_ANALYSIS_AND_MATH.md)** | Every method behind the numbers, its defaults and its references. |
+| **[UI architecture](./docs/developer/00_UI_ARCHITECTURE.md)** | How the workbench, its session and its commands fit together. |
 
----
+## Technical core
 
-## Technical Core
-- **Engine**: Python / NumPy / SciPy / Scikit-Image
-- **UI**: PySide6 / Matplotlib
-- **Methodology**: 1D Vertical Projection + Rolling Ball Morphological Top-Hat
+- **Engine:** Python, NumPy, SciPy, scikit-image, pandas. No Qt in `analysis/`.
+- **UI:** PySide6, through the Karcytics SDK.
+- **State:** everything the user decides lives in a Qt-free `BlotSession` (`analysis/session.py`), saved as `GelBlotState`. Every edit is one undo step.
 
 ## Development
-This module is built using the Karcytics Plugin Architecture. Its panel is the guided workbench (`ui/workbench/`); everything the user decides lives in a Qt-free `BlotSession` (`analysis/session.py`), saved as `GelBlotState`.
 
----
+```bash
+uv sync --all-extras
+uv run pre-commit install
+uv run pytest tests/ -q
+```
 
-### Why use this over ImageJ?
-ImageJ requires "subjective thresholding"—you decide where the baseline starts and ends by eye. Karcytics is an **objective judge**. It treats every pixel and every lane with the exact same geometric rules, making your data 100% reproducible for publication.
+See [CLAUDE.md](./CLAUDE.md) for the commands, the checks pre-commit and CI run, and the layout of the code and tests.

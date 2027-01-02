@@ -492,7 +492,6 @@ class SizesPane(TracePane):
         self.body.insertWidget(
             0,
             ComingCard(
-                "Phase 6",
                 "Ladder presets and the fit that gives every band a size in kDa. Until then the "
                 "ruler reads in pixels.",
             ),

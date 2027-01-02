@@ -58,6 +58,13 @@ class Orientation:
     angle: float = 0.0
     dark_bands: bool | None = None
 
+    @property
+    def resamples(self) -> bool:
+        """Whether a fine angle resamples the pixels (and adds empty corners); quarter turns and
+        mirrors only move them.
+        """
+        return abs(self.angle) >= 0.01
+
     def apply(self, array: NDArray, fill: float = 0.0, order: int = 1) -> NDArray:
         """`array` turned by this orientation; new corners take `fill`."""
         out = np.rot90(array, self.quarter_turns % 4)
@@ -65,7 +72,7 @@ class Orientation:
             out = out[:, ::-1]
         if self.flip_vertical:
             out = out[::-1]
-        if abs(self.angle) >= 0.01:
+        if self.resamples:
             out = rotate(
                 out.astype(np.float64),
                 self.angle,
@@ -123,7 +130,7 @@ def to_oriented(o: Orientation, shape: tuple[int, int], x: float, y: float) -> t
         x = w - 1 - x
     if o.flip_vertical:
         y = h - 1 - y
-    if abs(o.angle) >= 0.01:
+    if o.resamples:
         rh, rw = _rotated_shape(o.angle, (h, w))
         a = np.radians(o.angle)
         dx, dy = x - (w - 1) / 2, y - (h - 1) / 2
@@ -137,7 +144,7 @@ def from_oriented(
 ) -> tuple[float, float]:
     """The raw pixel of an image of `shape` (h, w) that ``o.apply`` puts at (`x`, `y`)."""
     h, w = _turned_shape(o, shape)
-    if abs(o.angle) >= 0.01:
+    if o.resamples:
         rh, rw = _rotated_shape(o.angle, (h, w))
         a = np.radians(o.angle)
         dx, dy = x - (rw - 1) / 2, y - (rh - 1) / 2
@@ -367,10 +374,20 @@ def measure(image: BlotImage, entry: ImageEntry) -> Measured:
     sig = signal.to_signal(grey, dark)
     # A saturated pixel sits at the end of the range where signal is strongest.
     clipped = grey <= 0.0 if dark else grey >= 1.0
-    sig = entry.orientation.apply(sig, fill=0.0)
-    mask = entry.orientation.apply(clipped.astype(np.float64), fill=0.0, order=0) > 0.5
-    inside = entry.orientation.apply(np.ones(grey.shape), fill=0.0, order=0) > 0.5
+    o = entry.orientation
+    sig = o.apply(sig, fill=0.0)
+    inside: NDArray[np.bool_] | None = None  # quarter turns and mirrors add no empty corners
+    if o.resamples:
+        mask = o.apply(clipped.astype(np.float64), fill=0.0, order=0) > 0.5
+        inside = o.apply(np.ones(grey.shape), fill=0.0, order=0) > 0.5
+    else:
+        mask = o.apply(clipped)
     return Measured(signal=np.clip(sig, 0.0, 1.0), saturated=mask, dark_bands=dark, inside=inside)
+
+
+def detect_dark_bands(image: BlotImage, entry: ImageEntry) -> bool:
+    """Whether `image`'s bands are dark on a light membrane, in the channel `entry` reads."""
+    return signal.bands_are_dark(image.grey(_channel(entry.channel)))
 
 
 def without_exclusions(measured: Measured, rects: tuple[Rect, ...]) -> Measured:
@@ -379,7 +396,8 @@ def without_exclusions(measured: Measured, rects: tuple[Rect, ...]) -> Measured:
     A speck or bubble is replaced by a straight line between the pixels just
     left and right of it on each row, so a speck on a band is filled with
     band and one on the membrane with membrane, and nothing in it is
-    counted. Its pixels no longer count as saturated either.
+    counted. At the image's edge it takes the one side there is. Its pixels
+    no longer count as saturated either.
     """
     if not rects:
         return measured
@@ -389,11 +407,19 @@ def without_exclusions(measured: Measured, rects: tuple[Rect, ...]) -> Measured:
         r = rect.clipped((h, w))
         if r.width <= 0 or r.height <= 0:
             continue
-        left, right = max(r.x - 1, 0), min(r.right, w - 1)
         rows = slice(r.y, r.bottom)
-        a, b = sig[rows, left], sig[rows, right]
-        t = (np.arange(r.x, r.right) - left) / max(right - left, 1)
-        sig[rows, r.x : r.right] = a[:, None] + (b - a)[:, None] * t[None, :]
+        has_left, has_right = r.x > 0, r.right < w
+        if has_left and has_right:
+            left, right = r.x - 1, r.right
+            a, b = sig[rows, left], sig[rows, right]
+            t = (np.arange(r.x, r.right) - left) / (right - left)
+            sig[rows, r.x : r.right] = a[:, None] + (b - a)[:, None] * t[None, :]
+        elif has_left or has_right:
+            side = sig[rows, r.x - 1] if has_left else sig[rows, r.right]
+            sig[rows, r.x : r.right] = side[:, None]
+        else:  # the whole width: nothing beside it, so the membrane's own level
+            outside = np.delete(sig, np.s_[r.y : r.bottom], axis=0)
+            sig[rows, :] = float(np.median(outside)) if outside.size else 0.0
         sat[rows, r.x : r.right] = False
     return replace(measured, signal=sig, saturated=sat)
 
@@ -407,7 +433,7 @@ _MIN_TILT = 1.0
 def auto_orientation(image: BlotImage, entry: ImageEntry) -> Orientation:
     """`entry`'s orientation with the band polarity and tilt detected."""
     grey = image.grey(_channel(entry.channel))
-    dark = signal.bands_are_dark(grey)
+    dark = signal.bands_are_dark(grey)  # as detect_dark_bands, reusing the grey for the tilt
     turned = Orientation(
         entry.orientation.quarter_turns,
         entry.orientation.flip_horizontal,

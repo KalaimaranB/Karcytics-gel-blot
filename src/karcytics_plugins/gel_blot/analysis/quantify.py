@@ -236,23 +236,28 @@ def membrane_background(rows: NDArray[np.float64], lanes: LaneGeometry) -> NDArr
 
 
 def whole_lanes(measured: Measured, lanes: LaneGeometry, image: int) -> LaneTotals:
-    """Sum every row of each lane above the membrane's own background.
+    """Sum each lane above the membrane's own background, over the rows every lane covers.
 
     A stain like Ponceau colours every protein, so the whole lane, not its
-    bands, is the measure of how much was loaded.
+    bands, is the measure of how much was loaded. A lane mostly off the image
+    has no total. The others are summed over the same rows, the ones all of
+    them cover, because a lane missing its top rows would otherwise read low
+    and every value normalised to it high.
     """
     signal = measured.signal
     rows = signal[lanes.top : lanes.bottom]
     background = membrane_background(rows, lanes)
-    values, clipped = {}, set()
-    for i, lane in enumerate(lanes.lanes):
-        columns = strip(signal, lane, lanes.top, lanes.bottom)
-        outside = np.isnan(columns).all(axis=1)
-        if outside.mean() > _MOST_OUTSIDE:
-            values[i] = float("nan")
-            continue
-        profile = np.nanmedian(columns[~outside], axis=1)
-        values[i] = float(np.maximum(profile - background[~outside], 0.0).sum())
-        if strip(measured.saturated, lane, lanes.top, lanes.bottom).any():
+    columns = [strip(signal, lane, lanes.top, lanes.bottom) for lane in lanes.lanes]
+    outside = [np.isnan(c).all(axis=1) for c in columns]
+    kept = [i for i, off in enumerate(outside) if off.mean() <= _MOST_OUTSIDE]
+    covered = ~np.logical_or.reduce([outside[i] for i in kept]) if kept else None
+    values: dict[int, float] = {i: float("nan") for i in range(len(lanes.lanes))}
+    clipped = set()
+    for i in kept:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)  # a row part off the image
+            profile = np.nanmedian(columns[i][covered], axis=1)
+        values[i] = float(np.maximum(profile - background[covered], 0.0).sum())
+        if strip(measured.saturated, lanes.lanes[i], lanes.top, lanes.bottom).any():
             clipped.add(i)
     return LaneTotals(image, values, frozenset(clipped), background)

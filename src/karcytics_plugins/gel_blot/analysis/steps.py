@@ -54,7 +54,7 @@ class Step:
     sentence: str  # what to do, in one sentence
     stage: Stage
     hint: str  # the status line while the step is open
-    coming: str = ""  # the overhaul phase that fills it in, when it isn't there yet
+    coming: str = ""  # the overhaul phase that fills it in (for developers; never shown)
 
     @property
     def index(self) -> int:
@@ -324,7 +324,7 @@ def _sizes(s: BlotSession) -> list[Item]:
         if ladders
         else Item(Mark.INFO, "No lane is marked as the ladder")
     )
-    return [ladder, Item(Mark.INFO, "Sizes in kDa arrive in Phase 6. You can skip this step.")]
+    return [ladder, Item(Mark.INFO, "Sizes in kDa are coming soon. You can skip this step.")]
 
 
 def _normalise(s: BlotSession) -> list[Item]:
@@ -371,7 +371,7 @@ def _compare(s: BlotSession) -> list[Item]:
         items.append(
             Item(Mark.WARN, "Give the lanes a factor (Name samples) to make groups to compare")
         )
-    items.append(Item(Mark.INFO, "Statistical tests arrive in Phase 7"))
+    items.append(Item(Mark.INFO, "Statistical tests are coming soon"))
     return items
 
 
@@ -381,7 +381,7 @@ def _figure(s: BlotSession) -> list[Item]:
         Item(Mark.OK, f"{len(named)} proteins to show")
         if named
         else Item(Mark.WARN, "Name a protein first"),
-        Item(Mark.INFO, "Figure export arrives in Phase 8"),
+        Item(Mark.INFO, "Figure export is coming soon"),
     ]
 
 

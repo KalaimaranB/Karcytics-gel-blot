@@ -1,0 +1,166 @@
+name: CI
+
+# Every pull request and every push to main or develop: lint, types, audit, and the whole
+# test suite (unit, functional, UI, the daemon) on macOS and Windows, with the
+# public imager exports fetched so their tests run instead of skipping.
+# release.yml repeats the gates before it signs; this is what a change meets
+# before it is merged.
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  # The SDK release this plugin is tested against. pyproject.toml resolves the
+  # SDK from a sibling checkout (../Karcytics-SDK), so both repositories are
+  # checked out side by side and nothing is rewritten. Bump it with the
+  # karcytics-sdk floor in pyproject.toml (and in release.yml).
+  KARCYTICS_SDK_REF: v3.8.0
+  # `uv sync --locked` fails when uv would write the lock differently, and
+  # uv versions differ in how they write markers: pin the one that wrote it.
+  UV_VERSION: "0.12.5"
+
+jobs:
+  lint:
+    name: Lint, types & audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: Karcytics-gel-blot
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: Karcytics-gel-blot
+          persist-credentials: false
+
+      - name: Checkout Karcytics-SDK ${{ env.KARCYTICS_SDK_REF }}
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: KalaimaranB/Karcytics-SDK
+          ref: ${{ env.KARCYTICS_SDK_REF }}
+          path: Karcytics-SDK
+          persist-credentials: false
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@887a942a15af3a7626099df99e897a18d9e5ab3a # v5.2.2
+        with:
+          python-version: "3.11"
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: Karcytics-gel-blot/uv.lock
+
+      - name: Security ledger matches the files
+        run: python3 scripts/verify_security_ledger.py
+
+      - name: Install dependencies
+        run: uv sync --locked --all-extras
+
+      - name: Ruff — lint
+        run: uv run ruff check src/ tests/
+
+      - name: Ruff — format
+        run: uv run ruff format --check src/ tests/
+
+      - name: Mypy
+        run: uv run mypy --explicit-package-bases src/
+
+      - name: pip-audit
+        run: |
+          uv export --format requirements-txt --no-emit-project | grep -v "^-e " | grep -v "Karcytics-SDK" > "$RUNNER_TEMP/requirements.txt"
+          uv run pip-audit -r "$RUNNER_TEMP/requirements.txt" --no-deps --disable-pip --ignore-vuln CVE-2026-137940
+
+      - name: Licence compliance
+        run: uv run karcytics-sdk check-licenses
+
+      - name: SDK doctor (nothing above the baseline)
+        run: uv run karcytics-sdk doctor . --baseline
+
+  test:
+    name: Tests (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+        python: ["3.11"]
+        include:
+          - os: macos-latest
+            python: "3.12" # the ceiling of requires-python
+    defaults:
+      run:
+        working-directory: Karcytics-gel-blot
+        shell: bash
+    steps:
+      # See release.yml: Defender scanning every .pyd/.dll slows a scientific
+      # stack's install and import two- to three-fold on windows-latest.
+      - name: Exclude the workspace from Windows Defender
+        if: runner.os == 'Windows'
+        shell: powershell
+        working-directory: ${{ github.workspace }}
+        run: |
+          Add-MpPreference -ExclusionPath "${{ github.workspace }}"
+          Add-MpPreference -ExclusionPath "${{ runner.temp }}"
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: Karcytics-gel-blot
+          persist-credentials: false
+
+      - name: Checkout Karcytics-SDK ${{ env.KARCYTICS_SDK_REF }}
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: KalaimaranB/Karcytics-SDK
+          ref: ${{ env.KARCYTICS_SDK_REF }}
+          path: Karcytics-SDK
+          persist-credentials: false
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@887a942a15af3a7626099df99e897a18d9e5ab3a # v5.2.2
+        with:
+          python-version: ${{ matrix.python }}
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: Karcytics-gel-blot/uv.lock
+
+      - name: Install dependencies
+        run: uv sync --locked --all-extras
+
+      - name: Cache the public test images
+        uses: actions/cache@v4
+        with:
+          path: |
+            Karcytics-gel-blot/tests/data/public/*
+            !Karcytics-gel-blot/tests/data/public/manifest.json
+          key: public-images-${{ hashFiles('Karcytics-gel-blot/tests/data/public/manifest.json') }}
+
+      # Openly licensed imager exports (credited in the manifest), checked
+      # against their SHA-256. A host that is down makes their tests skip, not
+      # fail: the synthetic suite still gates the change.
+      - name: Fetch the public test images
+        continue-on-error: true
+        run: uv run python scripts/fetch_public_images.py
+
+      - name: Cache matplotlib's font cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/mplconfig
+          key: mpl-fontcache-${{ runner.os }}-${{ matrix.python }}-${{ hashFiles('Karcytics-gel-blot/uv.lock') }}
+
+      - name: Tests
+        run: uv run pytest tests/ --tb=short --durations=15 --cov=src --cov-report=term-missing:skip-covered
+        env:
+          QT_QPA_PLATFORM: offscreen
+          MPLCONFIGDIR: ${{ runner.temp }}/mplconfig

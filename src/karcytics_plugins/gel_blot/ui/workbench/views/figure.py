@@ -225,7 +225,7 @@ class FigureView(QWidget):
             "No proteins to show", "Name at least one protein row in Name proteins."
         )
         card = Card()
-        card.layout_.addWidget(PaneHeader("Figure preview", "the layout export will use (Phase 8)"))
+        card.layout_.addWidget(PaneHeader("Figure preview", "the layout export will use"))
         card.layout_.addWidget(self.preview, 1)
         card.layout_.addWidget(self.empty, 1)
         layout = QVBoxLayout(self)
