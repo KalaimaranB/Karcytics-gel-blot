@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .editor import Editor
 from .image_commands import ImageCommands
-from .model.bands import Band, Target
+from .model.bands import Band, Target, TargetRole, is_loading_control
 from .model.exposure import exposure_seconds
 from .model.geometry import LaneGeometry, Rect
 from .model.image import (
@@ -392,6 +392,21 @@ class BandCommands:
         if m.normalization.loading_target == old and old != target.name:
             m = replace(m, normalization=replace(m.normalization, loading_target=target.name))
         return self._editor.commit("Name target", m)
+
+    def name_row(self, row: Target, name: str, expected_kda: float | None = None) -> bool:
+        """Name `row` (found, or named already) `name`, expected at `expected_kda`.
+
+        A row named for the first time after a housekeeping protein becomes the
+        loading control. A renamed row keeps its role and the image it is measured on.
+        """
+        name = name.strip()
+        if not name:
+            return False
+        role = row.role
+        if not row.named and is_loading_control(name):
+            role = TargetRole.LOADING
+        target = replace(row, name=name, expected_kda=expected_kda, role=role, named=True)
+        return self.name_target(target, row.name if row.named else "")
 
     def measure_on(self, name: str, index: int | None) -> bool:
         """Measure target `name` on image `index` of the membrane (None: the measured image)."""

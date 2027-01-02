@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 
 from karcytics_sdk.plugin import (
     BioCaptionLabel,
@@ -28,7 +29,7 @@ from ....analysis.model.bands import Target, TargetRole
 from ....analysis.model.geometry import MIN_LANE_WIDTH
 from ....analysis.model.plan import LoadingPlan
 from ....analysis.session import BlotSession
-from ..widgets import ComingCard, button, row
+from ..widgets import ComingCard, button, row, small_button
 from .controls import SETTLE_MS, StepControls, section
 
 # ── Lanes ────────────────────────────────────────────────────────────────
@@ -249,14 +250,16 @@ class ProteinControls(StepControls):
             section(
                 "Rows found",
                 "Bands at the same height in at least two lanes form a row. Click a row's name to "
-                "name it; the role says how Normalise uses it.",
+                "name it; the role says how Normalise uses it. × forgets a name (its bands stay).",
             )
         )
         self.table = BioTableWidget()
-        self.table.setColumnCount(2)
-        self.table.setHorizontalHeaderLabels(["Name", "Role"])
+        self.table.setColumnCount(3)
+        self.table.setHorizontalHeaderLabels(["Name", "Role", ""])
         self.table.verticalHeader().setVisible(False)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.table.setEditTriggers(BioTableWidget.EditTrigger.NoEditTriggers)
         self.table.cellClicked.connect(self._clicked)
         self.box.addWidget(self.table)
@@ -281,9 +284,18 @@ class ProteinControls(StepControls):
                         lambda _i, c=combo, t=target: self._set_role(t, c.currentData())
                     )
                     self.table.setCellWidget(r, 1, combo)
+                    forget = small_button(
+                        "×",
+                        "Forget this name and role; the row's bands stay.",
+                        partial(self.session.bands.remove_target, target.name),
+                    )
+                    forget.setAccessibleName(f"Forget the name {target.name}")
+                    self.table.setCellWidget(r, 2, forget)
                 else:
                     self.table.removeCellWidget(r, 1)
+                    self.table.removeCellWidget(r, 2)
                     self.table.setItem(r, 1, QTableWidgetItem("—"))
+                    self.table.setItem(r, 2, QTableWidgetItem(""))
             height = self.table.horizontalHeader().height() + 4
             self.table.setFixedHeight(
                 height + sum(self.table.rowHeight(r) for r in range(len(self._rows)))

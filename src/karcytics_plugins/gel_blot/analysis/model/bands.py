@@ -9,6 +9,7 @@ into unnamed rows so that nothing found is ever silently dropped.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -48,6 +49,30 @@ class TargetRole(StrEnum):
     TARGET = "target"
     LOADING = "loading"  # a housekeeping protein (β-actin, GAPDH, …) used to normalise
     TOTAL_PROTEIN = "total_protein"
+
+
+#: Housekeeping proteins blots are normalised to, as a row's name starts (Greek letters and
+#: their spelled-out names dropped): "β-actin", "GAPDH", "alpha-tubulin", "Histone H3".
+_LOADING_NAMES = ("actin", "gapdh", "tubulin", "vinculin", "histone h3", "h3", "lamin b1",
+                  "loading control")  # fmt: skip
+#: A modified form is measured, not normalised to: phospho- and acetyl- forms and residues
+#: such as S473, Y1068 or K27 (as in H3K27ac).
+_MODIFIED = re.compile(r"(^|[\s(])p-|phospho|acetyl|[stykr]\d+", re.IGNORECASE)
+#: Isoform letters in front: "β-actin", "alpha-tubulin", "b-actin".
+_GREEK = re.compile(r"^(?:(?:α|β|γ|alpha|beta|gamma)[-\s]?|[ab][-\s])", re.IGNORECASE)
+
+
+def is_loading_control(name: str) -> bool:
+    """Whether a row called `name` is a housekeeping protein (its default role when first named).
+
+    Only the whole protein counts: "Histone H3" is a loading control, "Histone H3K27ac" and
+    "p-Actin" are targets. The role can always be changed after.
+    """
+    words = name.strip().lower()
+    if not words or _MODIFIED.search(words):
+        return False
+    words = _GREEK.sub("", words.removeprefix("total ").strip())
+    return any(words == n or words.startswith(n + " ") for n in _LOADING_NAMES)
 
 
 @dataclass(frozen=True)

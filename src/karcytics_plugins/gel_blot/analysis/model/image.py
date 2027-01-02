@@ -396,7 +396,8 @@ def without_exclusions(measured: Measured, rects: tuple[Rect, ...]) -> Measured:
     A speck or bubble is replaced by a straight line between the pixels just
     left and right of it on each row, so a speck on a band is filled with
     band and one on the membrane with membrane, and nothing in it is
-    counted. Its pixels no longer count as saturated either.
+    counted. At the image's edge it takes the one side there is. Its pixels
+    no longer count as saturated either.
     """
     if not rects:
         return measured
@@ -406,11 +407,19 @@ def without_exclusions(measured: Measured, rects: tuple[Rect, ...]) -> Measured:
         r = rect.clipped((h, w))
         if r.width <= 0 or r.height <= 0:
             continue
-        left, right = max(r.x - 1, 0), min(r.right, w - 1)
         rows = slice(r.y, r.bottom)
-        a, b = sig[rows, left], sig[rows, right]
-        t = (np.arange(r.x, r.right) - left) / max(right - left, 1)
-        sig[rows, r.x : r.right] = a[:, None] + (b - a)[:, None] * t[None, :]
+        has_left, has_right = r.x > 0, r.right < w
+        if has_left and has_right:
+            left, right = r.x - 1, r.right
+            a, b = sig[rows, left], sig[rows, right]
+            t = (np.arange(r.x, r.right) - left) / (right - left)
+            sig[rows, r.x : r.right] = a[:, None] + (b - a)[:, None] * t[None, :]
+        elif has_left or has_right:
+            side = sig[rows, r.x - 1] if has_left else sig[rows, r.right]
+            sig[rows, r.x : r.right] = side[:, None]
+        else:  # the whole width: nothing beside it, so the membrane's own level
+            outside = np.delete(sig, np.s_[r.y : r.bottom], axis=0)
+            sig[rows, :] = float(np.median(outside)) if outside.size else 0.0
         sat[rows, r.x : r.right] = False
     return replace(measured, signal=sig, saturated=sat)
 

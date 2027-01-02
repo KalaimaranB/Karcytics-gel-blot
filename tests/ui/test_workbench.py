@@ -650,3 +650,22 @@ def test_closing_while_opening_drops_the_result(qtbot, panel, tmp_path):
     assert QThreadPool.globalInstance().waitForDone(30_000)
     qtbot.wait(50)  # any queued result would be delivered now
     assert panel.session.membrane.image is None
+
+
+def test_a_named_row_can_be_forgotten_and_its_bands_stay(named):
+    named.go_to(StepId.PROTEINS)
+    controls = named.controls[StepId.PROTEINS]
+    bands = named.session.membrane.bands
+    r = next(i for i, t in enumerate(controls._rows) if t.name == "p-AKT")
+    controls.table.cellWidget(r, 2).click()
+    assert "p-AKT" not in [t.name for t in named.session.membrane.targets]
+    assert named.session.membrane.bands == bands
+
+
+def test_compare_shows_fold_changes_as_geometric_means(named):
+    named.session.apply_fix("loading:GAPDH")
+    named.session.apply_fix("control:1")
+    named.go_to(StepId.COMPARE)
+    assert "geometric mean" in named.compare.chart_header.note.text()
+    assert "lanes on this blot" in named.compare.answer.text()
+    assert named.compare.groups.item(0, 3).text().startswith("×")

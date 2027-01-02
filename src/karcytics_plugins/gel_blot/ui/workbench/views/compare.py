@@ -61,10 +61,11 @@ class GroupChart(QWidget):
         self.update()
 
     def _whisker(self, row) -> tuple[float, float]:
+        """The range the chosen spread spans (worked out on the logs for a geometric mean)."""
         if self._error == "SD":
-            return row["mean"] - row["sd"], row["mean"] + row["sd"]
+            return row["sd_low"], row["sd_high"]
         if self._error == "SEM":
-            return row["mean"] - row["sem"], row["mean"] + row["sem"]
+            return row["sem_low"], row["sem_high"]
         return row["ci_low"], row["ci_high"]
 
     def paintEvent(self, event) -> None:
@@ -263,8 +264,10 @@ class CompareView(QWidget):
             return
         values = group_values(results, m.plan, target, metric)
         unit = METRIC_WORDS[metric]
+        geometric = bool((summary["average"] == "geometric").all())
+        mean_words = "geometric mean" if geometric else "mean"
         self.chart_header.title.setText(f"{target} · {unit}")
-        self.chart_header.set_note(f"bars: mean · whiskers: {c.error} · dots: lanes")
+        self.chart_header.set_note(f"bars: {mean_words} · whiskers: {c.error} · dots: lanes")
         self.chart.show_groups(summary, values, c.error, c.dots, unit)
         reference = (
             summary.iloc[0] if not c.reference else summary[summary["group"] == c.reference].iloc[0]
@@ -274,17 +277,24 @@ class CompareView(QWidget):
             f"<b>{r['group']}</b> is <b>{_fmt(r['ratio'], 2)}×</b> {reference['group']}"
             for _, r in others.iterrows()
         ]
+        bounded = bool((summary["bounds"] > 0).any())
         self.answer.setText(
             f"{target}: "
             + "; ".join(phrases)
-            + f" (means of {unit}, n = "
+            + f" ({mean_words}s of {unit}, n = "
             + "/".join(str(int(n)) for n in summary["n"])
-            + ")."
+            + " lanes on this blot)."
+            + (" * includes saturated lanes, so that mean is a bound." if bounded else "")
         )
+
+        def spread(value: float) -> str:  # a factor for a geometric mean: ×1.3, not ± 0.3
+            return f"×{_fmt(value)}" if geometric and math.isfinite(value) else _fmt(value)
+
         fill_table(
             self.groups,
             [
-                [str(r["group"]), str(int(r["n"])), _fmt(r["mean"]), _fmt(r["sd"]), _fmt(r["sem"]),
+                [str(r["group"]), str(int(r["n"])),
+                 _fmt(r["mean"]) + ("*" if r["bounds"] else ""), spread(r["sd"]), spread(r["sem"]),
                  f"{_fmt(r['ci_low'])} – {_fmt(r['ci_high'])}", _fmt(r["cv"], 2), _fmt(r["ratio"])]
                 for _, r in summary.iterrows()
             ],
