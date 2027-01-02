@@ -22,7 +22,7 @@ from .model.image import (
     ImageEntry,
     ImageRole,
     Orientation,
-    auto_orientation,
+    detect_dark_bands,
 )
 from .model.membrane import Membrane
 from .model.placement import (
@@ -90,7 +90,7 @@ class MembraneImages:
         elif image is not None:
             # Framed differently: its landmark placement takes care of any turn, so only
             # which way its bands run is read here (a second turn would only get in the way).
-            polarity = Orientation(dark_bands=auto_orientation(image, entry).dark_bands)
+            polarity = Orientation(dark_bands=detect_dark_bands(image, entry))
             added = added.with_entry(index, replace(entry, orientation=polarity))
         return self._editor.commit(f"Add {entry.title}", added)
 
@@ -102,7 +102,7 @@ class MembraneImages:
         added = m
         for c in range(int(image.raw.shape[2])):
             one = replace(entry, channel=str(c), name=f"{stem} · {image.channel_label(c)}")
-            polarity = Orientation(dark_bands=auto_orientation(image, one).dark_bands)
+            polarity = Orientation(dark_bands=detect_dark_bands(image, one))
             added = replace(added, images=(*added.images, replace(one, orientation=polarity)))
             if same_frame:
                 index = len(added.images) - 1

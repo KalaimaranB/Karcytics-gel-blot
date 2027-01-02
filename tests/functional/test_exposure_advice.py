@@ -43,7 +43,7 @@ def series(tmp_path):
 
 def test_the_strong_target_goes_to_the_short_exposure_and_the_faint_one_stays(series):
     _, _, session = series
-    advice = {a.target: a for a in advise(session)}
+    advice = {a.target: a for a in advise(session.membrane, session.derive)}
     assert advice["S"].needed and advice["S"].saturated_now and advice["S"].best == 1
     assert not advice["F"].needed  # clear on the long exposure, where it is brightest
 

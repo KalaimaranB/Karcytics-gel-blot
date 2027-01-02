@@ -7,6 +7,9 @@ on:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  # The SDK release the plugin is tested, evaluated and signed against: the
+  # same one ci.yml uses. Bump both with the karcytics-sdk floor in pyproject.toml.
+  KARCYTICS_SDK_REF: v3.8.0
 
 jobs:
   check_version:
@@ -121,6 +124,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: KalaimaranB/Karcytics-SDK
+          ref: ${{ env.KARCYTICS_SDK_REF }}
           path: Karcytics-SDK
           persist-credentials: false
 
@@ -212,6 +216,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: KalaimaranB/Karcytics-SDK
+          ref: ${{ env.KARCYTICS_SDK_REF }}
           path: Karcytics-SDK
           persist-credentials: false
 
@@ -240,12 +245,10 @@ jobs:
           MPLCONFIGDIR: ${{ runner.temp }}/mplconfig
         shell: bash
 
-      # UI-mechanics tests still run for visibility, but the UI is being
-      # rebuilt (see docs/developer/plans/OVERHAUL_PLAN.md) and these churn
-      # on every layout change — they must not block a release alone.
-      - name: Run tests (UI — informational, non-blocking)
+      # The workbench driven like a user would (ci.yml runs these on every
+      # pull request too): a release whose panel fails them does not ship.
+      - name: Run tests (UI — gates the release)
         run: uv run pytest tests/ -m "ui" -v --tb=short
-        continue-on-error: true
         env:
           QT_QPA_PLATFORM: offscreen
           MPLCONFIGDIR: ${{ runner.temp }}/mplconfig
@@ -284,7 +287,7 @@ jobs:
 
       - name: Install Karcytics SDK
         run: |
-          uv pip install --system git+https://github.com/KalaimaranB/Karcytics-SDK.git
+          uv pip install --system "git+https://github.com/KalaimaranB/Karcytics-SDK.git@${KARCYTICS_SDK_REF}"
 
       - name: SDK Evaluate Plugin
         run: |

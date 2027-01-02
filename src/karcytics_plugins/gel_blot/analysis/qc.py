@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import IntEnum
+from functools import cached_property
 
 import numpy as np
 
@@ -43,16 +44,37 @@ class Issue:
     fix: str = ""  # a BlotSession.apply_fix id, or "" when the user has to decide
 
 
+def _no_specks() -> int:
+    return 0
+
+
+def _no_advice() -> tuple[Advice, ...]:
+    return ()
+
+
 @dataclass
 class QCContext:
+    """What the checks read. The slow inputs (specks, exposure advice) are worked out only
+    when a check first asks for them, so a checklist that doesn't need them never waits.
+    """
+
     membrane: Membrane
     image: BlotImage | None
     bands: BandTable | None
     normalizer_id: str
     totals: LaneTotals | None = None
     integrator_id: str = "window"
-    specks: int = 0  # dust and stray spots found inside lanes, not yet excluded
-    exposure_advice: tuple[Advice, ...] = ()
+    count_specks: Callable[[], int] = field(default=_no_specks, repr=False)
+    find_advice: Callable[[], tuple[Advice, ...]] = field(default=_no_advice, repr=False)
+
+    @cached_property
+    def specks(self) -> int:
+        """Dust and stray spots found inside lanes, not yet excluded."""
+        return self.count_specks()
+
+    @cached_property
+    def exposure_advice(self) -> tuple[Advice, ...]:
+        return self.find_advice()
 
 
 Check = Callable[[QCContext], list[Issue]]
