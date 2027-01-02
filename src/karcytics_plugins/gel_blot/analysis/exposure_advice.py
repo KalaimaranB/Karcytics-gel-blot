@@ -15,10 +15,11 @@ from typing import TYPE_CHECKING
 
 from .model.bands import Target
 from .model.image import ImageRole
+from .model.membrane import Membrane
 from .model.plan import LaneKind
 
 if TYPE_CHECKING:
-    from .session import BlotSession
+    from .derive import Derivations
 
 
 @dataclass(frozen=True)
@@ -33,9 +34,8 @@ class Advice:
         return self.best != self.current
 
 
-def _exposures(session: BlotSession) -> list[int]:
+def _exposures(m: Membrane) -> list[int]:
     """Signal images that are lined up and have an exposure time, shortest first."""
-    m = session.membrane
     usable = [
         i
         for i, e in enumerate(m.images)
@@ -46,10 +46,9 @@ def _exposures(session: BlotSession) -> list[int]:
     return sorted(usable, key=lambda i: m.images[i].exposure_s or 0.0)
 
 
-def _clips(session: BlotSession, target: Target, index: int) -> bool:
+def _clips(m: Membrane, derive: Derivations, target: Target, index: int) -> bool:
     """Whether any sample band of `target` has saturated pixels on image `index`."""
-    m = session.membrane
-    traces = session.derive.traces_on(m, m.images[index].key)
+    traces = derive.traces_on(m, m.images[index].key)
     skip = set(m.plan.indices(LaneKind.LADDER))
     for band in m.bands:
         if band.lane in skip or band.lane >= len(traces) or not target.holds(band):
@@ -60,17 +59,18 @@ def _clips(session: BlotSession, target: Target, index: int) -> bool:
     return False
 
 
-def advise(session: BlotSession) -> list[Advice]:
-    """For each named target, the exposure to measure it on (only with two or more exposures)."""
-    m = session.membrane
-    exposures = _exposures(session)
+def advise(m: Membrane, derive: Derivations) -> list[Advice]:
+    """For each named target of `m`, the exposure to measure it on (only with two or more
+    exposures).
+    """
+    exposures = _exposures(m)
     if len(exposures) < 2:  # noqa: PLR2004 - nothing to choose between
         return []
     keys = {m.images[i].key: i for i in exposures}
     out = []
     for target in m.targets:
         current = keys.get(target.on, m.active) if target.on else m.active
-        clipped = {i: _clips(session, target, i) for i in exposures}
+        clipped = {i: _clips(m, derive, target, i) for i in exposures}
         clear = [i for i in exposures if not clipped[i]]
         best = clear[-1] if clear else exposures[0]
         out.append(Advice(target.name, current, best, clipped.get(current, False)))

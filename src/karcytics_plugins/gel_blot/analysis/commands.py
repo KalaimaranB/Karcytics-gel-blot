@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .editor import Editor
 from .image_commands import ImageCommands
-from .model.bands import Band, Target
+from .model.bands import Band, Target, TargetRole, is_loading_control
 from .model.exposure import exposure_seconds
 from .model.geometry import LaneGeometry, Rect
 from .model.image import (
@@ -22,7 +22,7 @@ from .model.image import (
     ImageEntry,
     ImageRole,
     Orientation,
-    auto_orientation,
+    detect_dark_bands,
 )
 from .model.membrane import Membrane
 from .model.placement import (
@@ -90,7 +90,7 @@ class MembraneImages:
         elif image is not None:
             # Framed differently: its landmark placement takes care of any turn, so only
             # which way its bands run is read here (a second turn would only get in the way).
-            polarity = Orientation(dark_bands=auto_orientation(image, entry).dark_bands)
+            polarity = Orientation(dark_bands=detect_dark_bands(image, entry))
             added = added.with_entry(index, replace(entry, orientation=polarity))
         return self._editor.commit(f"Add {entry.title}", added)
 
@@ -102,7 +102,7 @@ class MembraneImages:
         added = m
         for c in range(int(image.raw.shape[2])):
             one = replace(entry, channel=str(c), name=f"{stem} · {image.channel_label(c)}")
-            polarity = Orientation(dark_bands=auto_orientation(image, one).dark_bands)
+            polarity = Orientation(dark_bands=detect_dark_bands(image, one))
             added = replace(added, images=(*added.images, replace(one, orientation=polarity)))
             if same_frame:
                 index = len(added.images) - 1
@@ -392,6 +392,21 @@ class BandCommands:
         if m.normalization.loading_target == old and old != target.name:
             m = replace(m, normalization=replace(m.normalization, loading_target=target.name))
         return self._editor.commit("Name target", m)
+
+    def name_row(self, row: Target, name: str, expected_kda: float | None = None) -> bool:
+        """Name `row` (found, or named already) `name`, expected at `expected_kda`.
+
+        A row named for the first time after a housekeeping protein becomes the
+        loading control. A renamed row keeps its role and the image it is measured on.
+        """
+        name = name.strip()
+        if not name:
+            return False
+        role = row.role
+        if not row.named and is_loading_control(name):
+            role = TargetRole.LOADING
+        target = replace(row, name=name, expected_kda=expected_kda, role=role, named=True)
+        return self.name_target(target, row.name if row.named else "")
 
     def measure_on(self, name: str, index: int | None) -> bool:
         """Measure target `name` on image `index` of the membrane (None: the measured image)."""

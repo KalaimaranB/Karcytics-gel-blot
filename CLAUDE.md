@@ -19,6 +19,7 @@ The module is being rebuilt as the Gel & Blot workbench. Read `docs/developer/pl
 ## Commands
 
 ```bash
+uv sync --all-extras                      # once: pytest and the other dev tools live in the dev extra
 uv run pytest tests/unit/ --tb=short -q   # what pre-commit runs
 uv run pytest tests/ -q                   # full suite incl. tests/ui
 uv run pytest tests/unit/analysis/test_x.py -q
@@ -29,6 +30,8 @@ uv run python scripts/fetch_public_images.py   # real public test images (credit
 ```
 
 Pre-commit runs ruff, mypy, pip-audit, license compliance, `tests/unit/` (not `tests/ui`), plugin re-signing, and security-ledger verification. Don't pre-run the full suite before committing.
+
+CI (`.github/workflows/ci.yml`) runs on every pull request and every push to main or develop: lint, types, audit, licences, the doctor baseline, then the whole suite (UI and the daemon included) on macOS and Windows, with the public images fetched. It checks out the SDK beside the plugin at `KARCYTICS_SDK_REF` (a tag). Bump that tag in both `ci.yml` and `release.yml` when raising the `karcytics-sdk` floor. `release.yml` signs and publishes only after a version bump on main.
 
 ## Structure
 

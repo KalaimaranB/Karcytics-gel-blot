@@ -13,7 +13,7 @@ from karcytics_sdk.plugin.dialogs import get_double, get_text
 from PySide6.QtCore import QObject, QPoint, Signal
 
 from ...analysis.groups import group_summary
-from ...analysis.model.bands import Band, Target, TargetRole
+from ...analysis.model.bands import Band, Target
 from ...analysis.model.geometry import Rect
 from ...analysis.model.image import ImageRole
 from ...analysis.model.plan import LaneKind
@@ -474,16 +474,5 @@ class BenchPresenter(QObject):
             1000.0,
             1,
         )
-        loading = any(
-            word in name.lower()
-            for word in ("actin", "gapdh", "tubulin", "vinculin", "histone", "loading")
-        )
-        target = Target(
-            name.strip(),
-            row.top,
-            row.bottom,
-            kda or None,
-            TargetRole.LOADING if loading else row.role,
-        )
-        self._session.bands.name_target(target, row.name if row.named else "")
-        self._bench.selection.select_target(target.name)
+        if self._session.bands.name_row(row, name, kda or None):
+            self._bench.selection.select_target(name.strip())

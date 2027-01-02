@@ -154,7 +154,8 @@ def groups_frame(session: BlotSession) -> pd.DataFrame:
     for target in [t.name for t in session.membrane.targets if t.named]:
         summary = group_summary(results, session.membrane.plan, target, metric)
         if not summary.empty:
-            frames.append(summary.assign(target=target, value=metric))
+            # n is lanes on this one blot: technical, not independent experiments
+            frames.append(summary.assign(target=target, value=metric, n_counts="lanes on one blot"))
     if not frames:
         return pd.DataFrame()
     out = pd.concat(frames, ignore_index=True)

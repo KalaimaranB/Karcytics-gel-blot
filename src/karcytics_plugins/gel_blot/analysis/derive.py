@@ -3,19 +3,23 @@
 A membrane holds decisions; ``Derivations`` turns one into pixels, lane
 traces and automatic detections. Caches are keyed by the parts of the
 membrane each result depends on, so undo, redo and loading never need
-bookkeeping: an old membrane simply finds its old results again.
+bookkeeping: an old membrane simply finds its old results again, for as
+long as it is among the most recent ones each cache keeps.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import replace
-from typing import Any
+from collections import OrderedDict
+from collections.abc import Callable, Hashable
+from dataclasses import dataclass, replace
+from typing import Any, Generic, TypeVar
 
 import numpy as np
+from numpy.typing import NDArray
 
+from .artifacts import find_specks
 from .model.bands import Band
-from .model.geometry import Rect
+from .model.geometry import LaneGeometry, Rect
 from .model.image import BlotImage, ImageEntry, ImageRole, Measured, measure, without_exclusions
 from .model.membrane import Membrane
 from .model.placement import PlaceMethod, warp_onto
@@ -45,35 +49,125 @@ def method_of(m: Membrane, family: str) -> tuple[Any, dict[str, Any]]:
     return method, registry.params(method.id, choice.values if choice else None)
 
 
+def _oriented_key(entry: ImageEntry) -> tuple[Any, ...]:
+    """Everything about an image entry that changes its turned pixels (a cache key)."""
+    return (entry.path, entry.corners, entry.flatten, entry.channel, entry.orientation)
+
+
 def _source_key(entry: ImageEntry) -> tuple[Any, ...]:
     """Everything about an image entry that changes its measured pixels (a cache key)."""
-    return (
-        entry.path,
-        entry.corners,
-        entry.flatten,
-        entry.channel,
-        entry.orientation,
-        entry.exclusions,
-    )
+    return (*_oriented_key(entry), entry.exclusions)
+
+
+V = TypeVar("V")
+
+
+class Recent(Generic[V]):
+    """The `size` most recently used results, by key: a dict that forgets the oldest.
+
+    A full-size image is tens of megabytes, and every edit to an image makes
+    a new one, so a cache that kept everything would grow with every edit.
+    """
+
+    def __init__(self, size: int) -> None:
+        self.size = size
+        self._items: OrderedDict[Hashable, V] = OrderedDict()
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def __contains__(self, key: Hashable) -> bool:
+        return key in self._items
+
+    def get(self, key: Hashable) -> V | None:
+        if key not in self._items:
+            return None
+        self._items.move_to_end(key)
+        return self._items[key]
+
+    def put(self, key: Hashable, value: V) -> V:
+        self._items[key] = value
+        self._items.move_to_end(key)
+        while len(self._items) > self.size:
+            self._items.popitem(last=False)
+        return value
+
+    def get_or_make(self, key: Hashable, make: Callable[[], V]) -> V:
+        if key in self._items:
+            self._items.move_to_end(key)
+            return self._items[key]
+        return self.put(key, make())
+
+    def clear(self) -> None:
+        self._items.clear()
+
+
+#: How many results each cache keeps: enough for every image of a membrane (a multichannel file
+#: plus its stain and ladder photo) and a few undo steps back, never one per edit.
+CACHE_SIZES = {
+    "images": 8,  # files as read
+    "prepared": 4,  # photos squared up or flattened
+    "oriented": 8,  # turned signal, before excluded regions are filled
+    "measured": 6,  # signal with excluded regions filled
+    "placed": 8,  # other images resampled onto the measured one
+    "traces": 16,
+    "totals": 16,
+    "specks": 16,
+}
+
+
+def _speck_key(entry: ImageEntry, lanes: LaneGeometry) -> tuple[Any, ...]:
+    return (*_source_key(entry), lanes)
+
+
+@dataclass(frozen=True)
+class SpeckJob:
+    """What finding the specks in a membrane's lanes needs, for running it in a worker thread.
+
+    The signal is the measured image's own array (never changed in place), so
+    the job reads nothing that the session may change meanwhile.
+    """
+
+    key: tuple[Any, ...]
+    signal: NDArray[np.float64]
+    lanes: LaneGeometry
+
+    def run(self) -> list[Rect]:
+        return find_specks(self.signal, self.lanes)
 
 
 class Derivations:
     def __init__(self, loader: ImageLoader) -> None:
         self._loader = loader
-        self._images: dict[str, BlotImage] = {}
-        self._prepared: dict[tuple[Any, ...], BlotImage] = {}
-        self._measured: dict[tuple[Any, ...], Measured] = {}
-        self._traces: dict[tuple[Any, ...], list[LaneTrace]] = {}
-        self._placed: dict[tuple[Any, ...], Measured] = {}
-        self._totals: dict[tuple[Any, ...], LaneTotals] = {}
+        sizes = CACHE_SIZES
+        self._images: Recent[BlotImage] = Recent(sizes["images"])
+        self._prepared: Recent[BlotImage] = Recent(sizes["prepared"])
+        self._oriented: Recent[Measured] = Recent(sizes["oriented"])
+        self._measured: Recent[Measured] = Recent(sizes["measured"])
+        self._traces: Recent[list[LaneTrace]] = Recent(sizes["traces"])
+        self._placed: Recent[Measured] = Recent(sizes["placed"])
+        self._totals: Recent[LaneTotals] = Recent(sizes["totals"])
+        self._specks: Recent[list[Rect]] = Recent(sizes["specks"])
+
+    def _caches(self) -> dict[str, Recent[Any]]:
+        return {
+            "images": self._images,
+            "prepared": self._prepared,
+            "oriented": self._oriented,
+            "measured": self._measured,
+            "traces": self._traces,
+            "placed": self._placed,
+            "totals": self._totals,
+            "specks": self._specks,
+        }
 
     def clear(self) -> None:
-        self._images.clear()
-        self._prepared.clear()
-        self._measured.clear()
-        self._traces.clear()
-        self._placed.clear()
-        self._totals.clear()
+        for cache in self._caches().values():
+            cache.clear()
+
+    def cache_sizes(self) -> dict[str, int]:
+        """How many results each cache holds now."""
+        return {name: len(cache) for name, cache in self._caches().items()}
 
     def image(self, m: Membrane) -> BlotImage | None:
         """The measured image's pixels."""
@@ -88,18 +182,14 @@ class Derivations:
         if not entry.prepared:
             return raw
         key = (entry.path, entry.corners, entry.flatten)
-        if key not in self._prepared:
-            self._prepared[key] = raw.prepared(entry)
-        return self._prepared[key]
+        return self._prepared.get_or_make(key, lambda: raw.prepared(entry))
 
     def raw_image_at(self, m: Membrane, index: int) -> BlotImage | None:
         """Image `index`'s file pixels, untouched (where its corners are marked)."""
         if not 0 <= index < len(m.images):
             return None
         path = m.images[index].path
-        if path not in self._images:
-            self._images[path] = self._loader(path)
-        return self._images[path]
+        return self._images.get_or_make(path, lambda: self._loader(path))
 
     def measured(self, m: Membrane) -> Measured | None:
         """The measured image's signal: the membrane's frame."""
@@ -120,15 +210,21 @@ class Derivations:
         return entry
 
     def measured_at(self, m: Membrane, index: int) -> Measured | None:
-        """Image `index`'s signal in its own (oriented) frame."""
+        """Image `index`'s signal in its own (oriented) frame.
+
+        The turned signal is kept apart from the excluded regions filled into
+        it, so excluding another speck fills it in without turning the image again.
+        """
         image = self.image_at(m, index)
         if image is None:
             return None
         entry = self.entry_as_measured(m, index)
-        key = _source_key(entry)
-        if key not in self._measured:
-            self._measured[key] = without_exclusions(measure(image, entry), entry.exclusions)
-        return self._measured[key]
+        oriented = self._oriented.get_or_make(_oriented_key(entry), lambda: measure(image, entry))
+        if not entry.exclusions:
+            return oriented
+        return self._measured.get_or_make(
+            _source_key(entry), lambda: without_exclusions(oriented, entry.exclusions)
+        )
 
     def placed(self, m: Membrane, index: int) -> Measured | None:
         """Image `index` resampled onto the membrane (NaN where it doesn't cover it)."""
@@ -141,13 +237,14 @@ class Derivations:
         entry = self.entry_as_measured(m, index)
         shape = (int(reference.signal.shape[0]), int(reference.signal.shape[1]))
         key = (*_source_key(entry), placement, shape)
-        if key not in self._placed:
-            self._placed[key] = Measured(
+        return self._placed.get_or_make(
+            key,
+            lambda: Measured(
                 signal=warp_onto(own.signal, placement, shape),
                 saturated=np.nan_to_num(warp_onto(own.saturated, placement, shape, order=0)) > 0.5,
                 dark_bands=own.dark_bands,
-            )
-        return self._placed[key]
+            ),
+        )
 
     def lane_totals(self, m: Membrane) -> LaneTotals | None:
         """Whole-lane totals on the first lined-up total-protein image, if there is one."""
@@ -157,12 +254,13 @@ class Derivations:
         index = indices[0]
         entry = self.entry_as_measured(m, index)
         key = (*_source_key(entry), entry.placement, m.lanes)
-        if key not in self._totals:
-            placed = self.placed(m, index)
-            if placed is None:
-                return None
-            self._totals[key] = whole_lanes(placed, m.lanes, index)
-        return self._totals[key]
+        known = self._totals.get(key)
+        if known is not None:
+            return known
+        placed = self.placed(m, index)
+        if placed is None:
+            return None
+        return self._totals.put(key, whole_lanes(placed, m.lanes, index))
 
     def traces_on(self, m: Membrane, key: str) -> list[LaneTrace]:
         """The lanes traced on another image of the membrane (``ImageEntry.key``), lined up onto
@@ -183,10 +281,12 @@ class Derivations:
             background.id,
             tuple(sorted(params.items())),
         )
-        if cache not in self._traces:
+
+        def trace() -> list[LaneTrace]:
             filled = replace(placed, signal=np.nan_to_num(placed.signal))
-            self._traces[cache] = trace_lanes(filled, m.lanes, background, params)
-        return self._traces[cache]
+            return trace_lanes(filled, m.lanes, background, params)
+
+        return self._traces.get_or_make(cache, trace)
 
     def traces(self, m: Membrane) -> list[LaneTrace]:
         measured, entry = self.measured(m), m.image
@@ -199,9 +299,44 @@ class Derivations:
             background.id,
             tuple(sorted(params.items())),
         )
-        if key not in self._traces:
-            self._traces[key] = trace_lanes(measured, m.lanes, background, params)
-        return self._traces[key]
+        return self._traces.get_or_make(
+            key, lambda: trace_lanes(measured, m.lanes, background, params)
+        )
+
+    # ── Specks ───────────────────────────────────────────────────────────
+
+    def known_specks(self, m: Membrane) -> list[Rect] | None:
+        """The specks already found in `m`'s lanes, or None when they haven't been looked for."""
+        if m.image is None:
+            return []
+        return self._specks.get(_speck_key(m.image, m.lanes))
+
+    def speck_job(self, m: Membrane) -> SpeckJob | None:
+        """What finding `m`'s specks needs, or None when they are known already (or there is
+        no image). Run it anywhere, then hand the result to `keep_specks`.
+        """
+        if m.image is None or self.known_specks(m) is not None:
+            return None
+        measured = self.measured(m)
+        if measured is None:
+            return None
+        return SpeckJob(_speck_key(m.image, m.lanes), measured.signal, m.lanes)
+
+    def keep_specks(self, job: SpeckJob, found: list[Rect]) -> list[Rect]:
+        """Remember the specks `job` found."""
+        return self._specks.put(job.key, list(found))
+
+    def specks(self, m: Membrane) -> list[Rect]:
+        """Dust and stray spots inside `m`'s lanes, not yet excluded; found now if not known.
+
+        Found once per image and lanes: editing bands, the plan or the
+        normalisation finds the ones already found.
+        """
+        known = self.known_specks(m)
+        if known is not None:
+            return known
+        job = self.speck_job(m)
+        return self.keep_specks(job, job.run()) if job is not None else []
 
     # ── Automatic detection ──────────────────────────────────────────────
 
